@@ -31,7 +31,7 @@ interface SeriesPoint {
   value: number;
 }
 
-interface TopProductRow {
+export interface TopProductRow {
   product_id: string;
   product_name: string;
   quantity: number;
@@ -224,8 +224,8 @@ export const useDashboardAnalytics = (tenantId: string | null): DashboardAnalyti
       const completedSalesMonth = completedSales.filter((sale) => isOnOrAfter(sale.created_at, startMonth));
       const monthSaleIdList = completedSalesMonth.map((sale) => sale.id);
 
-      // Cargar items y pagos unicamente de las ventas completadas del periodo (acotado a 200 para consumo minimo)
-      const targetSaleIds = monthSaleIdList.slice(0, 200);
+      // Cargar items y pagos de las ventas completadas del periodo
+      const targetSaleIds = monthSaleIdList.slice(0, 1000);
       const [saleItemsRes, salePaymentsRes] = await Promise.allSettled([
         targetSaleIds.length ? salesService.getItemsBySaleIds(tenantId, targetSaleIds) : Promise.resolve([]),
         targetSaleIds.length ? salesService.getPaymentsBySaleIds(tenantId, targetSaleIds) : Promise.resolve([]),
@@ -364,8 +364,7 @@ export const useDashboardAnalytics = (tenantId: string | null): DashboardAnalyti
           quantity: Number(row.quantity.toFixed(3)),
           total: roundAmount(row.total),
         }))
-        .sort((a, b) => b.quantity - a.quantity)
-        .slice(0, 8);
+        .sort((a, b) => b.quantity - a.quantity);
 
       const stockCritical = buildStockCriticalRows(products);
 

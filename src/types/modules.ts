@@ -45,7 +45,7 @@ export const appModuleLabels: Record<AppModule, string> = {
   cuentas_corrientes: "Cuentas Corrientes Clientes",
   stock: "Control de Stock",
   stock_ajustes_manuales: "Ajustes Manuales de Stock",
-  produccion: "Producción y Recetas",
+  produccion: "Producción",
   caja: "Caja Diaria",
   caja_movimientos_manuales: "Movimientos Manuales de Caja",
   caja_cierre_ciego: "Cierre de Caja a Ciegas",

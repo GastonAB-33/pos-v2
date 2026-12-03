@@ -35,11 +35,14 @@ import type {
   Employee,
   EmployeeAttendance,
   EmployeeCurrentAccountMovement,
+  EmployeeInternalConsumption,
   EmployeeSalaryPayment,
   StoreOrder,
   Recipe,
   RecipeItem,
   ProductionOrder,
+  ProductionStockItem,
+  ProductionStockMovement,
 } from "@/types/entities";
 import type { DbTableName } from "@/lib/database/tables";
 
@@ -81,12 +84,15 @@ export interface MockDatabase {
   employees: Employee[];
   employee_attendance: EmployeeAttendance[];
   employee_current_account_movements: EmployeeCurrentAccountMovement[];
+  employee_internal_consumptions: EmployeeInternalConsumption[];
   employee_salary_payments: EmployeeSalaryPayment[];
   sale_payments: SalePayment[];
   store_orders: StoreOrder[];
   recipes: Recipe[];
   recipe_items: RecipeItem[];
   production_orders: ProductionOrder[];
+  production_stock: ProductionStockItem[];
+  production_stock_movements: ProductionStockMovement[];
 }
 
 const createEmptyMockDatabase = (): MockDatabase => ({
@@ -125,12 +131,15 @@ const createEmptyMockDatabase = (): MockDatabase => ({
   employees: [],
   employee_attendance: [],
   employee_current_account_movements: [],
+  employee_internal_consumptions: [],
   employee_salary_payments: [],
   sale_payments: [],
   store_orders: [],
   recipes: [],
   recipe_items: [],
   production_orders: [],
+  production_stock: [],
+  production_stock_movements: [],
 });
 
 const getSafeStorage = (): Storage | null => {

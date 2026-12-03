@@ -90,6 +90,10 @@ const getMovementCategory = (movement: CashMovement): MovementCategory => {
   const ref = (movement.reference_type || "").toLowerCase().trim();
   const notes = (movement.notes || "").toLowerCase();
 
+  if (notes.includes("[externo_banco:") || notes.includes("[externo_tesoreria]")) {
+    return "purchase";
+  }
+
   if (
     ref === "current_account_payment" ||
     ref === "current_account_adjustment" ||
@@ -181,7 +185,31 @@ const getPaymentMethodInfo = (
   bankAccounts: BankAccount[]
 ): PaymentMethodInfo => {
   const ref = (movement.reference_type || "").toLowerCase().trim();
-  const notes = (movement.notes || "").toLowerCase();
+  const rawNotes = movement.notes || "";
+  const notes = rawNotes.toLowerCase();
+
+  // Pagos externos de proveedores desde Bancos (unificados en detalle diario sin afectar arqueo)
+  const extBankMatch = rawNotes.match(/\[EXTERNO_BANCO:([^\]]+)\]/i);
+  if (extBankMatch) {
+    const extBankId = extBankMatch[1];
+    const bankAccount = bankAccounts.find((b) => b.id === extBankId);
+    if (bankAccount) {
+      const holderPart = bankAccount.holder_name ? ` (${bankAccount.holder_name})` : "";
+      return {
+        code: "transfer",
+        label: "Transferencia bancaria",
+        bankAccountId: bankAccount.id,
+        bankAccountName: bankAccount.bank_name,
+        bankAccountHolder: bankAccount.holder_name || undefined,
+        fullBankLabel: `Transferencia ${bankAccount.bank_name}${holderPart}`,
+      };
+    }
+    return { code: "transfer", label: "Transferencia bancaria" };
+  }
+
+  if (notes.includes("[externo_tesoreria]")) {
+    return { code: "cash_general", label: "Caja General (Tesorería)" };
+  }
 
   // Transferencia bancaria
   if (ref === "transfer" || notes.includes("transferencia")) {
@@ -233,7 +261,7 @@ const getPaymentMethodInfo = (
     return { code: "card_credit", label: "Tarjeta de crédito" };
   }
 
-  if (ref === "mercado_pago" || notes.includes("mercado pago") || notes.includes("mp")) {
+  if (ref === "mercado_pago" || notes.includes("mercado pago") || /\bmp\b/i.test(notes)) {
     return { code: "mercado_pago", label: "Mercado Pago" };
   }
 
@@ -243,6 +271,11 @@ const getPaymentMethodInfo = (
 
   if (ref === "current_account" || notes.includes("cuenta corriente") || notes.includes("cta. cte.")) {
     return { code: "current_account", label: "Cuenta corriente" };
+  }
+
+  // Los pagos a proveedores asentados en cash_movements que no especifican otro medio provienen de Caja Diaria (Efectivo)
+  if (ref === "purchase_payment" || ref === "purchase" || ref === "supplier_payment") {
+    return { code: "cash", label: "Efectivo" };
   }
 
   return { code: ref || "other", label: referenceTypeLabels[ref] || ref || "Otro" };
@@ -274,9 +307,23 @@ const formatReference = (
     bankBadge = `${paymentInfo.bankAccountName}${holderPart}`;
   }
 
+  const cleanedNotes = movement.notes
+    ? movement.notes
+        .replace(/\[EXTERNO_BANCO:[^\]]+\]\s*/gi, "")
+        .replace(/\[EXTERNO_TESORERIA\]\s*/gi, "")
+        .trim()
+    : "";
+  const isExternal = movement.id.startsWith("ext-");
+  const formattedNotes = cleanedNotes ? formatDisplayNotes(cleanedNotes) : "";
+  const subtitle = isExternal
+    ? formattedNotes
+      ? `${formattedNotes} · No afecta efectivo de caja`
+      : "No afecta efectivo de caja"
+    : formattedNotes || undefined;
+
   return {
     title,
-    subtitle: movement.notes ? formatDisplayNotes(movement.notes) : undefined,
+    subtitle,
     bankBadge,
   };
 };

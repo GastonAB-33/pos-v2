@@ -58,6 +58,17 @@ const VAT_OPTIONS = [
   { value: 27, label: "27% (Especial/Servicios)" },
 ];
 
+const parseFiscalAmountFromNotes = (notes: string | null | undefined, pattern: RegExp): number => {
+  if (!notes) return 0;
+  const match = notes.match(pattern);
+  if (!match?.[1]) return 0;
+  const raw = match[1].trim();
+  // Los importes en [Fiscal: ...] se guardan con .toFixed(2) (punto decimal)
+  const normalized = raw.includes(",") && !raw.includes(".") ? raw.replace(",", ".") : raw.replace(/,/g, "");
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
 export const PurchasePricingReviewPanel = ({
   purchase,
   supplier,
@@ -261,7 +272,24 @@ export const PurchasePricingReviewPanel = ({
   }, [items]);
 
   const vatTotal = purchase.vat_total || 0;
-  const calculatedTotal = calculatedSubtotal + vatTotal;
+  const iibbTotal = useMemo(
+    () => parseFiscalAmountFromNotes(purchase.notes, /IIBB(?:[^:]*):\s*\$?([0-9.,]+)/i),
+    [purchase.notes]
+  );
+  const extraTaxTotal = useMemo(
+    () => parseFiscalAmountFromNotes(purchase.notes, /Imp\.?\s*Agregado:\s*\$?([0-9.,]+)/i),
+    [purchase.notes]
+  );
+  const vatLabel = useMemo(() => {
+    const match = purchase.notes?.match(/IVA\s*([0-9.,]+%)/i);
+    return match?.[1] ? `IVA (${match[1]})` : "IVA compras";
+  }, [purchase.notes]);
+  const iibbLabel = useMemo(() => {
+    const match = purchase.notes?.match(/Percep\.?\s*IIBB\s*([0-9.,]+%)/i);
+    return match?.[1] ? `Percep. IIBB (${match[1]})` : "Percepción IIBB";
+  }, [purchase.notes]);
+
+  const calculatedTotal = calculatedSubtotal + vatTotal + iibbTotal + extraTaxTotal;
 
   const handleSaveProgress = async () => {
     if (!items.length) {
@@ -451,6 +479,32 @@ export const PurchasePricingReviewPanel = ({
             </div>
           </div>
         </div>
+
+        {(vatTotal > 0 || iibbTotal > 0 || extraTaxTotal > 0) && (
+          <div className="mt-3 pt-2.5 border-t border-amber-200/70 dark:border-amber-900/60 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 mr-1">
+              Impuestos de factura:
+            </span>
+            {vatTotal > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                <span>{vatLabel}:</span>
+                <strong className="font-mono">{currency.format(vatTotal)}</strong>
+              </span>
+            )}
+            {iibbTotal > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                <span>{iibbLabel}:</span>
+                <strong className="font-mono">{currency.format(iibbTotal)}</strong>
+              </span>
+            )}
+            {extraTaxTotal > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                <span>Impuesto agregado:</span>
+                <strong className="font-mono">{currency.format(extraTaxTotal)}</strong>
+              </span>
+            )}
+          </div>
+        )}
 
       </div>
 
@@ -719,8 +773,20 @@ export const PurchasePricingReviewPanel = ({
             </div>
             {vatTotal > 0 && (
               <div className="pl-3 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap">
-                <span className="text-slate-400 font-normal block text-[11px]">IVA compras:</span>
+                <span className="text-slate-400 font-normal block text-[11px]">{vatLabel}:</span>
                 <span>+{currency.format(vatTotal)}</span>
+              </div>
+            )}
+            {iibbTotal > 0 && (
+              <div className="pl-3 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                <span className="text-slate-400 font-normal block text-[11px]">{iibbLabel}:</span>
+                <span>+{currency.format(iibbTotal)}</span>
+              </div>
+            )}
+            {extraTaxTotal > 0 && (
+              <div className="pl-3 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                <span className="text-slate-400 font-normal block text-[11px]">Imp. agregado:</span>
+                <span>+{currency.format(extraTaxTotal)}</span>
               </div>
             )}
             <div className="pl-3 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap">

@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { bankAccountsService } from "@/services/bank-accounts.service";
+import { bankAccountMovementsService } from "@/services/bank-account-movements.service";
 import { cashService } from "@/services/cash.service";
+import { generalCashService } from "@/services/general-cash.service";
 import { currentAccountsService } from "@/services/current-accounts.service";
 import { customersService } from "@/services/customers.service";
 import { paymentMethodsService } from "@/services/payment-methods.service";
@@ -10,11 +12,13 @@ import { usersService } from "@/services/users.service";
 import { invoicesService } from "@/services/invoices.service";
 import type {
   BankAccount,
+  BankAccountMovement,
   CashMovement,
   CashSession,
   CashSettings,
   CurrentAccountMovement,
   Customer,
+  GeneralCashMovement,
   PaymentMethod,
   Sale,
   SalePayment,
@@ -43,6 +47,8 @@ interface CashStoreState {
   sessions: CashSession[];
   movements: CashMovement[];
   currentAccountMovements: CurrentAccountMovement[];
+  recentBankMovements: BankAccountMovement[];
+  recentGeneralCashMovements: GeneralCashMovement[];
   customersById: Record<string, Customer>;
   paymentMethods: PaymentMethod[];
   paymentMethodsByCode: Record<string, string>;
@@ -66,6 +72,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
   sessions: [],
   movements: [],
   currentAccountMovements: [],
+  recentBankMovements: [],
+  recentGeneralCashMovements: [],
   customersById: {},
   paymentMethods: [],
   paymentMethodsByCode: {},
@@ -87,6 +95,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
       sessions: [],
       movements: [],
       currentAccountMovements: [],
+      recentBankMovements: [],
+      recentGeneralCashMovements: [],
       customersById: {},
       invoicesBySaleId: {},
       paymentMethods: [],
@@ -155,6 +165,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           allPaymentMethods,
           allBankAccounts,
           recentCurrentAccountMovements,
+          recentBankMovements,
+          recentGeneralCashMovements,
         ] = await Promise.all([
           cashService.getRecentSessions(tenantId, 60),
           settingsService.getByTenant(tenantId),
@@ -162,6 +174,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           paymentMethodsService.getAllByTenant(tenantId),
           bankAccountsService.getActiveByTenant(tenantId).catch(() => []),
           currentAccountsService.getRecentByTenant(tenantId, 200).catch(() => []),
+          bankAccountMovementsService.getRecentByTenant(tenantId, 200).catch(() => []),
+          generalCashService.getRecentByTenant(tenantId, 200).catch(() => []),
         ]);
 
         const sessionIds = recentSessions.map((s) => s.id);
@@ -248,6 +262,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           sessions: sortedSessions,
           movements: sortedMovements,
           currentAccountMovements: sortedCurrentAccountMovements,
+          recentBankMovements,
+          recentGeneralCashMovements,
           customersById: customersMap,
           paymentMethods: allPaymentMethods,
           paymentMethodsByCode: paymentMethodsMap,

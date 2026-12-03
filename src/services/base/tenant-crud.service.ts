@@ -282,7 +282,7 @@ export class TenantCrudService<TEntity extends TenantScopedEntity> {
     }
 
     try {
-      const data = await this.execWithAuthRetry(async () => {
+      const buildBaseQuery = () => {
         let builder = supabase.from(this.tableName).select("*").eq("tenant_id", tenantId);
         if (options.eq) {
           for (const [key, val] of Object.entries(options.eq)) {
@@ -315,13 +315,36 @@ export class TenantCrudService<TEntity extends TenantScopedEntity> {
             ascending: options.order.ascending ?? true,
           });
         }
-        if (options.limit != null) {
-          builder = builder.limit(options.limit);
-        }
         return builder;
-      });
+      };
 
-      return (data as TEntity[] | null) ?? [];
+      if (options.limit != null && options.limit <= 1000) {
+        const data = await this.execWithAuthRetry(async () =>
+          buildBaseQuery().limit(options.limit!)
+        );
+        return (data as TEntity[] | null) ?? [];
+      }
+
+      // Paginar automáticamente de a 1000 filas cuando no hay límite (o es > 1000)
+      // para evitar el corte silencioso de PostgREST/Supabase en comercios de alto volumen.
+      const pageSize = 1000;
+      const maxRecords = options.limit ?? 20000;
+      let from = 0;
+      const allRows: TEntity[] = [];
+
+      while (true) {
+        const to = Math.min(from + pageSize - 1, maxRecords - 1);
+        const chunk = await this.execWithAuthRetry(async () =>
+          buildBaseQuery().range(from, to)
+        );
+        const rows = (chunk as TEntity[] | null) ?? [];
+        if (rows.length === 0) break;
+        allRows.push(...rows);
+        if (rows.length < pageSize || allRows.length >= maxRecords) break;
+        from += pageSize;
+      }
+
+      return allRows;
     } catch (error) {
       if (isMissingTableError(error)) {
         console.warn(

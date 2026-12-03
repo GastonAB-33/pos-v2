@@ -36,6 +36,7 @@ export const dbTables = {
   employees: "employees",
   employee_attendance: "employee_attendance",
   employee_current_account_movements: "employee_current_account_movements",
+  employee_internal_consumptions: "employee_internal_consumptions",
   employee_salary_payments: "employee_salary_payments",
 
   // Preparado para evolucion futura de ventas/pagos.
@@ -48,6 +49,8 @@ export const dbTables = {
   recipes: "recipes",
   recipe_items: "recipe_items",
   production_orders: "production_orders",
+  production_stock: "production_stock",
+  production_stock_movements: "production_stock_movements",
 } as const;
 
 export type DbTableName = (typeof dbTables)[keyof typeof dbTables];
@@ -86,12 +89,15 @@ export const tenantScopedTables = [
   dbTables.employees,
   dbTables.employee_attendance,
   dbTables.employee_current_account_movements,
+  dbTables.employee_internal_consumptions,
   dbTables.employee_salary_payments,
   dbTables.sale_payments,
   dbTables.store_orders,
   dbTables.recipes,
   dbTables.recipe_items,
   dbTables.production_orders,
+  dbTables.production_stock,
+  dbTables.production_stock_movements,
 ] as const;
 
 export type TenantScopedTableName = (typeof tenantScopedTables)[number];
@@ -132,10 +138,13 @@ export const tableDefinitions: Record<DbTableName, readonly string[]> = {
   employees: ["id", "tenant_id", "code", "full_name", "document_type", "document_number", "phone", "email", "address", "position", "base_salary", "hourly_rate", "hire_date", "current_balance", "current_account_enabled", "current_account_limit", "discount_percent", "observations", "is_active", "created_at", "updated_at"],
   employee_attendance: ["id", "tenant_id", "employee_id", "date", "check_in", "check_out", "total_hours", "status", "notes", "created_by", "created_at", "updated_at"],
   employee_current_account_movements: ["id", "tenant_id", "employee_id", "sale_id", "type", "amount", "balance_after", "category", "notes", "created_by", "created_at", "updated_at"],
+  employee_internal_consumptions: ["id", "tenant_id", "employee_id", "items", "total_sale_value", "total_cost_value", "notes", "created_by", "created_at", "updated_at"],
   employee_salary_payments: ["id", "tenant_id", "employee_id", "period", "gross_amount", "deductions_amount", "current_account_discount_applied", "bonuses_amount", "net_amount_paid", "payment_method_code", "payment_date", "notes", "created_by", "payment_type", "advances_discount_applied", "created_at", "updated_at"],
   sale_payments: ["id", "tenant_id", "sale_id", "payment_method_code", "provider", "provider_code", "amount", "currency_code", "status", "provider_status", "provider_reference", "provider_metadata", "external_reference", "metadata", "created_at", "updated_at"],
   store_orders: ["id", "tenant_id", "order_number", "customer_name", "customer_phone", "customer_address", "delivery_mode", "delivery_cost", "subtotal", "total", "down_payment_required", "remaining_balance", "payment_status", "order_status", "notes", "items", "created_at", "updated_at"],
   recipes: ["id", "tenant_id", "product_id", "name", "batch_yield", "yield_unit", "indirect_cost", "notes", "is_active", "created_at", "updated_at"],
-  recipe_items: ["id", "tenant_id", "recipe_id", "ingredient_product_id", "quantity_per_batch", "input_unit", "created_at", "updated_at"],
+  recipe_items: ["id", "tenant_id", "recipe_id", "ingredient_product_id", "quantity_per_batch", "input_unit", "unit_content", "created_at", "updated_at"],
   production_orders: ["id", "tenant_id", "recipe_id", "product_id", "product_name_snapshot", "input_mode", "batches_count", "units_produced", "waste_units", "total_cost", "unit_cost", "estimated_sale_total", "estimated_profit", "status", "ingredients_snapshot", "notes", "created_by", "created_at", "updated_at"],
+  production_stock: ["id", "tenant_id", "product_id", "quantity", "created_at", "updated_at"],
+  production_stock_movements: ["id", "tenant_id", "product_id", "movement_type", "quantity", "reference_id", "notes", "created_by", "created_at", "updated_at"],
 };

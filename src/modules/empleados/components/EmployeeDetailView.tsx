@@ -1,15 +1,14 @@
 import { useState, useMemo, useEffect } from "react";
 import {
   Clock,
+  Coffee,
   CreditCard,
   Receipt,
   User,
   LogIn,
   LogOut,
   PlusCircle,
-  ShoppingBag,
   Coins,
-  DollarSign,
   Edit2,
   Trash2,
   Calendar,
@@ -27,12 +26,9 @@ import type {
   PaymentMethod,
   BankAccount,
 } from "@/types/entities";
-import { paymentMethodsService } from "@/services/payment-methods.service";
-import { bankAccountsService } from "@/services/bank-accounts.service";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { EmployeeCurrentAccountPanel } from "./EmployeeCurrentAccountPanel";
-import { EmployeeSmartDebtModal } from "./EmployeeSmartDebtModal";
-import { EmployeeSmartPaymentModal } from "./EmployeeSmartPaymentModal";
+import { EmployeeInternalConsumptionPanel } from "./EmployeeInternalConsumptionPanel";
 import { AttendanceManualModal } from "./AttendanceManualModal";
 import { SalaryPaymentModal } from "./SalaryPaymentModal";
 import { SalaryAdvanceModal } from "./SalaryAdvanceModal";
@@ -101,7 +97,7 @@ const currency = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 2,
 });
 
-export type DetailSubTab = "horarios" | "cuenta-corriente" | "sueldos" | "legajo";
+export type DetailSubTab = "horarios" | "cuenta-corriente" | "consumo-propio" | "sueldos" | "legajo";
 
 const statusLabels: Record<EmployeeAttendance["status"], { label: string; color: string }> = {
   present: {
@@ -153,10 +149,10 @@ export const EmployeeDetailView = ({
   onCreateSalaryPayment,
   onCreateSalaryAdvance,
   onDeletePayment,
-  onOpenProductConsumption,
+  onOpenProductConsumption: _onOpenProductConsumption,
   usersById = {},
-  paymentMethods: propPaymentMethods,
-  bankAccounts: propBankAccounts,
+  paymentMethods: _propPaymentMethods,
+  bankAccounts: _propBankAccounts,
 }: EmployeeDetailViewProps) => {
   const [activeSubTab, setActiveSubTab] = useState<DetailSubTab>(initialSubTab);
 
@@ -165,31 +161,6 @@ export const EmployeeDetailView = ({
   }, [initialSubTab]);
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString("es-AR"));
 
-  // Métodos de pago y cuentas bancarias (con carga interna resiliente de respaldo)
-  const [internalPaymentMethods, setInternalPaymentMethods] = useState<PaymentMethod[]>([]);
-  const [internalBankAccounts, setInternalBankAccounts] = useState<BankAccount[]>([]);
-
-  useEffect(() => {
-    if (propPaymentMethods && propPaymentMethods.length > 0 && propBankAccounts) return;
-    if (!tenantId) return;
-    Promise.all([
-      paymentMethodsService.getActiveByTenant(tenantId).catch(() => []),
-      bankAccountsService.getActiveByTenant(tenantId).catch(() => []),
-    ]).then(([methods, accounts]) => {
-      setInternalPaymentMethods(methods);
-      setInternalBankAccounts(accounts);
-    });
-  }, [tenantId, propPaymentMethods, propBankAccounts]);
-
-  const effectivePaymentMethods =
-    propPaymentMethods && propPaymentMethods.length > 0
-      ? propPaymentMethods
-      : internalPaymentMethods;
-  const effectiveBankAccounts =
-    propBankAccounts && propBankAccounts.length > 0
-      ? propBankAccounts
-      : internalBankAccounts;
-
   // Modales
   const [isLegajoModalOpen, setIsLegajoModalOpen] = useState(false);
   useBodyScrollLock(isLegajoModalOpen);
@@ -197,10 +168,6 @@ export const EmployeeDetailView = ({
   const [editingAttendance, setEditingAttendance] = useState<EmployeeAttendance | null>(null);
   const [salaryPaymentModalOpen, setSalaryPaymentModalOpen] = useState(false);
   const [salaryAdvanceModalOpen, setSalaryAdvanceModalOpen] = useState(false);
-
-  // Modales Inteligentes de Cuenta Corriente (Deuda con atajos y Cobro multi-método con vuelto y CBU)
-  const [smartDebtModalOpen, setSmartDebtModalOpen] = useState(false);
-  const [smartPaymentModalOpen, setSmartPaymentModalOpen] = useState(false);
 
   // Filtros internos de Horarios
   const [attendanceDateFilter, setAttendanceDateFilter] = useState("");
@@ -340,99 +307,6 @@ export const EmployeeDetailView = ({
           </div>
         </div>
 
-        {/* PANEL UNIFICADO DE OPERACIONES DEL EMPLEADO */}
-        {canWrite && employee.is_active && (
-          <div className="rounded-xl sm:rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 p-3 sm:p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Operaciones Rápidas del Empleado
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Registrar deuda en cuenta corriente (Rojo) */}
-              <button
-                type="button"
-                onClick={() => setSmartDebtModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-rose-300 dark:border-rose-800/80 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 shadow-xs transition cursor-pointer active:scale-[0.98]"
-                title="Registrar deuda directa en cuenta corriente sin detallar productos"
-              >
-                <PlusCircle size={14} className="text-rose-600 dark:text-rose-400" />
-                <span>Registrar deuda en cuenta corriente</span>
-              </button>
-
-              {/* Registrar pago en cuenta corriente (Verde) */}
-              <button
-                type="button"
-                onClick={() => setSmartPaymentModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-300 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs transition cursor-pointer active:scale-[0.98]"
-                title="Registrar pago inteligente con efectivo, bancos, alias y cálculo de vuelto"
-              >
-                <DollarSign size={14} className="text-emerald-600 dark:text-emerald-400" />
-                <span>Registrar pago en cuenta corriente</span>
-              </button>
-
-              {/* Retirar Mercadería */}
-              <button
-                type="button"
-                onClick={() => onOpenProductConsumption(employee)}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-indigo-600 dark:border-indigo-500 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition cursor-pointer active:scale-[0.98]"
-                title="Registrar retiro de productos con catálogo y lector"
-              >
-                <ShoppingBag size={14} />
-                <span>Retirar Mercadería</span>
-              </button>
-
-              {/* Adelanto */}
-              {onCreateSalaryAdvance && (
-                <button
-                  type="button"
-                  onClick={() => setSalaryAdvanceModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 shadow-xs transition cursor-pointer active:scale-[0.98]"
-                  title="Registrar adelanto de sueldo"
-                >
-                  <Coins size={14} className="text-amber-600 dark:text-amber-400" />
-                  <span>Adelanto</span>
-                </button>
-              )}
-
-              {/* Pagar Sueldo */}
-              <button
-                type="button"
-                onClick={() => setSalaryPaymentModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer active:scale-[0.98]"
-                title="Registrar pago de haberes o sueldo del empleado"
-              >
-                <Receipt size={14} />
-                <span>Pagar Sueldo</span>
-              </button>
-
-              {/* Fichar Ingreso/Egreso */}
-              <button
-                type="button"
-                onClick={handlePunchToggle}
-                className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer text-white active:scale-[0.98] ${
-                  todayActiveShift
-                    ? "bg-amber-600 hover:bg-amber-700"
-                    : "bg-teal-600 hover:bg-teal-700"
-                }`}
-                title={todayActiveShift ? "Fichar egreso de turno" : "Fichar ingreso de turno"}
-              >
-                {todayActiveShift ? (
-                  <>
-                    <LogOut size={14} />
-                    <span>Fichar Egreso ({currentTime.slice(0, 5)})</span>
-                  </>
-                ) : (
-                  <>
-                    <LogIn size={14} />
-                    <span>Fichar Ingreso ({currentTime.slice(0, 5)})</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Franja de 4 KPIs del Empleado */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* KPI 1: Turno de Hoy */}
@@ -560,6 +434,19 @@ export const EmployeeDetailView = ({
 
         <button
           type="button"
+          onClick={() => setActiveSubTab("consumo-propio")}
+          className={`shrink-0 inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+            activeSubTab === "consumo-propio"
+              ? "bg-slate-900 text-white shadow dark:bg-slate-100 dark:text-slate-900"
+              : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Coffee size={14} />
+          <span>Consumo Propio</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab("sueldos")}
           className={`shrink-0 inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
             activeSubTab === "sueldos"
@@ -609,17 +496,44 @@ export const EmployeeDetailView = ({
             </div>
 
             {canWrite && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingAttendance(null);
-                  setManualAttendanceOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs transition cursor-pointer"
-              >
-                <PlusCircle size={14} />
-                <span>Cargar Horario Manual</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {employee.is_active && (
+                  <button
+                    type="button"
+                    onClick={handlePunchToggle}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition cursor-pointer active:scale-[0.98] ${
+                      todayActiveShift
+                        ? "bg-amber-600 hover:bg-amber-700"
+                        : "bg-teal-600 hover:bg-teal-700"
+                    }`}
+                    title={todayActiveShift ? "Fichar egreso de turno" : "Fichar ingreso de turno"}
+                  >
+                    {todayActiveShift ? (
+                      <>
+                        <LogOut size={14} />
+                        <span>Fichar Egreso ({currentTime.slice(0, 5)})</span>
+                      </>
+                    ) : (
+                      <>
+                        <LogIn size={14} />
+                        <span>Fichar Ingreso ({currentTime.slice(0, 5)})</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingAttendance(null);
+                    setManualAttendanceOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs transition cursor-pointer active:scale-[0.98]"
+                >
+                  <PlusCircle size={14} />
+                  <span>Cargar Horario Manual</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -754,18 +668,29 @@ export const EmployeeDetailView = ({
           canWrite={canWrite}
           hideBackButton={true}
           hideHeaderBanner={true}
-          hideActions={true}
+          hideActions={false}
           usersById={usersById}
           onBalanceUpdated={onReloadAll}
           onOpenSalaryDisbursement={() => setActiveSubTab("sueldos")}
         />
       )}
 
+      {/* SUB-PESTAÑA 2B: CONSUMO PROPIO EN EL LOCAL */}
+      {activeSubTab === "consumo-propio" && (
+        <EmployeeInternalConsumptionPanel
+          tenantId={tenantId}
+          userId={userId}
+          employee={employee}
+          canWrite={canWrite}
+          usersById={usersById}
+        />
+      )}
+
       {/* SUB-PESTAÑA 3: SUELDOS Y PAGOS */}
       {activeSubTab === "sueldos" && (
         <div className="space-y-4">
-          {/* Header con resumen */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-xs">
+          {/* Header con resumen y botones internos */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-xs">
             <div className="space-y-0.5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 <Receipt size={16} className="text-emerald-600" />
@@ -775,6 +700,32 @@ export const EmployeeDetailView = ({
                 Historial de cobros y retenciones de cuenta corriente de {employee.full_name}
               </p>
             </div>
+
+            {canWrite && employee.is_active && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onCreateSalaryAdvance && (
+                  <button
+                    type="button"
+                    onClick={() => setSalaryAdvanceModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 shadow-xs transition cursor-pointer active:scale-[0.98]"
+                    title="Registrar adelanto de sueldo"
+                  >
+                    <Coins size={14} className="text-amber-600 dark:text-amber-400" />
+                    <span>Adelanto</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setSalaryPaymentModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer active:scale-[0.98]"
+                  title="Registrar pago de haberes o sueldo del empleado"
+                >
+                  <Receipt size={14} />
+                  <span>Pagar Sueldo</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Tarjetas resumen de cobros */}
@@ -1120,36 +1071,6 @@ export const EmployeeDetailView = ({
               await onReloadAll();
             }
             return ok;
-          }}
-        />
-      )}
-
-      {/* MODAL INTELIGENTE DE DEUDA EN CTA. CTE. */}
-      {smartDebtModalOpen && (
-        <EmployeeSmartDebtModal
-          open={smartDebtModalOpen}
-          tenantId={tenantId}
-          userId={userId}
-          employee={employee}
-          onClose={() => setSmartDebtModalOpen(false)}
-          onSuccess={async () => {
-            await onReloadAll();
-          }}
-        />
-      )}
-
-      {/* MODAL INTELIGENTE DE PAGO EN CTA. CTE. (Multi-método, Vuelto, Bancos, Caja Diaria) */}
-      {smartPaymentModalOpen && (
-        <EmployeeSmartPaymentModal
-          open={smartPaymentModalOpen}
-          tenantId={tenantId}
-          userId={userId}
-          employee={employee}
-          paymentMethods={effectivePaymentMethods}
-          bankAccounts={effectiveBankAccounts}
-          onClose={() => setSmartPaymentModalOpen(false)}
-          onSuccess={async () => {
-            await onReloadAll();
           }}
         />
       )}

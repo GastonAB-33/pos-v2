@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
 import {
+  ArrowLeftRight,
+  BarChart3,
+  Boxes,
   ChefHat,
   Flame,
   History,
@@ -15,12 +18,14 @@ import { LoadingState } from "@/components/ui/UiStates";
 import { useToast } from "@/components/ui/useToast";
 import { usePermissions } from "@/features/auth/hooks/usePermissions";
 import { ProduceOrderModal } from "@/modules/produccion/components/ProduceOrderModal";
+import { ProductionStatsTab } from "@/modules/produccion/components/ProductionStatsTab";
 import { RecipeFormModal } from "@/modules/produccion/components/RecipeFormModal";
+import { TransferProductionStockModal } from "@/modules/produccion/components/TransferProductionStockModal";
 import {
   useProductionModule,
   type EnrichedRecipe,
 } from "@/modules/produccion/hooks/useProductionModule";
-import type { ProductionOrder } from "@/types/entities";
+import type { Product, ProductionOrder } from "@/types/entities";
 
 const currency = new Intl.NumberFormat("es-AR", {
   style: "currency",
@@ -36,6 +41,8 @@ const dateFormatter = new Intl.DateTimeFormat("es-AR", {
   minute: "2-digit",
 });
 
+type ProductionTab = "recipes" | "stock" | "history" | "stats";
+
 export const ProduccionPage = () => {
   const toast = useToast();
   const { canWrite } = usePermissions();
@@ -44,27 +51,38 @@ export const ProduccionPage = () => {
   const {
     products,
     productsById,
+    productionStock,
+    productionStockByProductId,
+    productionStockMovements,
     recipeProductIdsSet,
+    recipeIngredientIdsSet,
     categories,
     enrichedRecipes,
     orders,
     isLoading,
     isMutating,
+    isSyncingBackground,
     error,
     setError,
     loadData,
     createFinishedProduct,
     saveRecipe,
     deleteRecipe,
+    transferStockBatch,
     produceOrder,
     cancelOrder,
   } = useProductionModule();
 
-  const [activeTab, setActiveTab] = useState<"recipes" | "history">("recipes");
+  const [activeTab, setActiveTab] = useState<ProductionTab>("recipes");
   const [search, setSearch] = useState("");
   const [recipeModalOpen, setRecipeModalOpen] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<EnrichedRecipe | null>(null);
   const [produceTarget, setProduceTarget] = useState<EnrichedRecipe | null>(null);
+  const [transferModalState, setTransferModalState] = useState<{
+    open: boolean;
+    product: Product | null;
+    direction: "to_production" | "to_general";
+  }>({ open: false, product: null, direction: "to_production" });
 
   const filteredRecipes = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -86,6 +104,49 @@ export const ProduccionPage = () => {
         (o.notes ?? "").toLowerCase().includes(term)
     );
   }, [orders, search]);
+
+  // Lista unificada de insumos en Stock de Producción (los que tienen registro + los usados en recetas)
+  const productionInventoryRows = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of productionStock) ids.add(s.product_id);
+    for (const id of recipeIngredientIdsSet) ids.add(id);
+
+    const rows = Array.from(ids)
+      .map((productId) => {
+        const product = productsById.get(productId);
+        if (!product) return null;
+        const prodQty = Math.max(
+          0,
+          Number(productionStockByProductId.get(productId)?.quantity) || 0
+        );
+        const generalQty = Math.max(0, Number(product.stock_current) || 0);
+        const costValue = Number((prodQty * (Number(product.cost_price) || 0)).toFixed(2));
+        return {
+          product,
+          prodQty,
+          generalQty,
+          costValue,
+          isRecipeIngredient: recipeIngredientIdsSet.has(productId),
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+
+    const term = search.trim().toLowerCase();
+    const filtered = term
+      ? rows.filter(
+          (r) =>
+            r.product.name.toLowerCase().includes(term) ||
+            (r.product.category ?? "").toLowerCase().includes(term) ||
+            (r.product.code ?? "").toLowerCase().includes(term)
+        )
+      : rows;
+
+    return filtered.sort((a, b) => {
+      if (b.prodQty > 0 && a.prodQty <= 0) return 1;
+      if (a.prodQty > 0 && b.prodQty <= 0) return -1;
+      return a.product.name.localeCompare(b.product.name, "es-AR");
+    });
+  }, [productionStock, recipeIngredientIdsSet, productsById, productionStockByProductId, search]);
 
   const kpis = useMemo(() => {
     const completedToday = orders.filter((o) => {
@@ -117,14 +178,19 @@ export const ProduccionPage = () => {
     inputMode: "units" | "batches";
     amount: number;
     wasteUnits?: number;
+    allowGeneralStockFallback?: boolean;
     notes?: string;
   }) => {
     const created = await produceOrder(params);
     if (created) {
+      const unitLbl =
+        params.enriched.recipe.yield_unit === "kg"
+          ? "kg"
+          : params.enriched.recipe.yield_unit === "l"
+          ? "L"
+          : "u.";
       toast.success(
-        `Producción registrada: +${created.units_produced} ${
-          params.enriched.recipe.yield_unit === "kg" ? "kg" : "u."
-        } de "${created.product_name_snapshot}"`
+        `Producción registrada: +${created.units_produced} ${unitLbl} de "${created.product_name_snapshot}"`
       );
       setProduceTarget(null);
     }
@@ -132,7 +198,7 @@ export const ProduccionPage = () => {
 
   const handleCancelOrder = async (order: ProductionOrder) => {
     const confirmed = window.confirm(
-      `¿Anular el lote de "${order.product_name_snapshot}" (${order.units_produced} u.)? Se devolverán los insumos al inventario y se descontará el producto terminado.`
+      `¿Anular el lote de "${order.product_name_snapshot}" (${order.units_produced} u.)? Se devolverán los insumos y se descontará el producto terminado.`
     );
     if (!confirmed) return;
     const ok = await cancelOrder(order);
@@ -149,7 +215,7 @@ export const ProduccionPage = () => {
   };
 
   if (isLoading) {
-    return <LoadingState message="Cargando recetas y órdenes de producción..." />;
+    return <LoadingState message="Cargando módulo de producción..." />;
   }
 
   return (
@@ -160,11 +226,19 @@ export const ProduccionPage = () => {
           <p className="text-[11px] font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400">
             INVENTARIO › PRODUCCIÓN
           </p>
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Producción y Recetas
-          </h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              Producción
+            </h1>
+            {isSyncingBackground && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-semibold text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-300/40 dark:border-blue-700/60 animate-pulse">
+                <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-ping" />
+                Sincronizando stock...
+              </span>
+            )}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Elaborá alimentos o insumos por tanda o por unidad descontando materia prima del stock
+            Elaborá alimentos o insumos, apartá stock interno para producir y controlá costos y ganancias
           </p>
         </div>
 
@@ -178,17 +252,33 @@ export const ProduccionPage = () => {
             Actualizar
           </button>
           {canWriteProduction && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingRecipe(null);
-                setRecipeModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-blue-600 px-5 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-blue-700 transition cursor-pointer"
-            >
-              <Plus size={16} />
-              Nueva Receta
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setTransferModalState({
+                    open: true,
+                    product: null,
+                    direction: "to_production",
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <ArrowLeftRight size={15} className="text-blue-600 dark:text-blue-400" />
+                Apartar Insumo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRecipe(null);
+                  setRecipeModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-blue-600 px-5 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-blue-700 transition cursor-pointer"
+              >
+                <Plus size={16} />
+                Nueva Receta
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -243,8 +333,12 @@ export const ProduccionPage = () => {
 
       {/* Barra de búsqueda + Tabs integrados */}
       <section className="rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="relative flex-1">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div
+            className={`relative flex-1 ${
+              activeTab === "stats" ? "hidden lg:block lg:invisible lg:pointer-events-none" : ""
+            }`}
+          >
             <Search
               size={16}
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
@@ -256,6 +350,8 @@ export const ProduccionPage = () => {
               placeholder={
                 activeTab === "recipes"
                   ? "Buscar receta o producto elaborado..."
+                  : activeTab === "stock"
+                  ? "Buscar insumo en Stock de Producción..."
                   : "Buscar en historial de producción..."
               }
               autoComplete="off"
@@ -264,11 +360,11 @@ export const ProduccionPage = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shrink-0">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab("recipes")}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                 activeTab === "recipes"
                   ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white"
                   : "text-slate-600 dark:text-slate-300"
@@ -279,8 +375,20 @@ export const ProduccionPage = () => {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("stock")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "stock"
+                  ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              <Boxes size={14} />
+              Stock Prod.
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("history")}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                 activeTab === "history"
                   ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white"
                   : "text-slate-600 dark:text-slate-300"
@@ -288,6 +396,18 @@ export const ProduccionPage = () => {
             >
               <History size={14} />
               Historial ({orders.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("stats")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "stats"
+                  ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              <BarChart3 size={14} />
+              Estadísticas
             </button>
           </div>
         </div>
@@ -337,7 +457,12 @@ export const ProduccionPage = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredRecipes.map((item) => {
-                    const unitLabel = item.recipe.yield_unit === "kg" ? "kg" : "u.";
+                    const unitLabel =
+                      item.recipe.yield_unit === "kg"
+                        ? "kg"
+                        : item.recipe.yield_unit === "l"
+                        ? "L"
+                        : "u.";
                     return (
                       <tr
                         key={item.recipe.id}
@@ -386,9 +511,14 @@ export const ProduccionPage = () => {
                           <span className="font-bold text-slate-900 dark:text-white">
                             {item.finishedProduct?.stock_current ?? 0} {unitLabel}
                           </span>
+                          {item.financials.maxProducibleFromProduction !== null && (
+                            <span className="block text-[10px] text-blue-600 dark:text-blue-400">
+                              Con Stock Prod.: {item.financials.maxProducibleFromProduction} {unitLabel}
+                            </span>
+                          )}
                           {item.financials.maxProducibleUnits !== null && (
                             <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                              Podés hacer: {item.financials.maxProducibleUnits} {unitLabel}
+                              Total (+General): {item.financials.maxProducibleUnits} {unitLabel}
                             </span>
                           )}
                         </td>
@@ -437,7 +567,12 @@ export const ProduccionPage = () => {
             {/* Cards Mobile */}
             <div className="block md:hidden space-y-3">
               {filteredRecipes.map((item) => {
-                const unitLabel = item.recipe.yield_unit === "kg" ? "kg" : "u.";
+                const unitLabel =
+                  item.recipe.yield_unit === "kg"
+                    ? "kg"
+                    : item.recipe.yield_unit === "l"
+                    ? "L"
+                    : "u.";
                 return (
                   <div
                     key={item.recipe.id}
@@ -518,7 +653,260 @@ export const ProduccionPage = () => {
             </div>
           </>
         )
-      ) : /* TAB 2: HISTORIAL */ filteredOrders.length === 0 ? (
+      ) : activeTab === "stock" ? (
+        /* TAB 2: STOCK INTERNO DE PRODUCCIÓN */
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-blue-200/80 bg-blue-50/70 px-4 py-3 text-xs text-blue-900 dark:border-blue-800/60 dark:bg-blue-950/30 dark:text-blue-200">
+            <div>
+              <span className="font-bold block">Inventario Interno de Producción</span>
+              <span className="opacity-90">
+                Apartá mercadería del Stock General de Ventas para uso exclusivo de cocina/elaboración.
+              </span>
+            </div>
+            {canWriteProduction && (
+              <button
+                type="button"
+                onClick={() =>
+                  setTransferModalState({
+                    open: true,
+                    product: null,
+                    direction: "to_production",
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 transition cursor-pointer shrink-0"
+              >
+                <Plus size={14} />
+                Ingresar / Apartar Insumo
+              </button>
+            )}
+          </div>
+
+          {productionInventoryRows.length === 0 ? (
+            <div className="rounded-2xl sm:rounded-3xl border-2 border-dashed border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900/60">
+              <Boxes size={32} className="mx-auto text-slate-400 mb-2" />
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                Todavía no hay insumos en el Stock de Producción
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Usá el botón "Ingresar / Apartar Insumo" para separar mercadería del stock general.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="hidden md:block rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-900 overflow-hidden shadow-2xs">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50/90 dark:bg-slate-800/70 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">Insumo / Producto</th>
+                      <th className="px-4 py-3 text-right">Stock Producción</th>
+                      <th className="px-4 py-3 text-right">Stock General (Ventas)</th>
+                      <th className="px-4 py-3 text-right">Valorizado (Costo)</th>
+                      <th className="px-4 py-3 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {productionInventoryRows.map((row) => {
+                      const u = row.product.sale_mode === "weight" ? "kg" : "u.";
+                      return (
+                        <tr
+                          key={row.product.id}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition"
+                        >
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-slate-900 dark:text-white">
+                              {row.product.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {row.product.category || "General"}
+                              {row.isRecipeIngredient ? " • Usado en recetas" : ""}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs">
+                            <span
+                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-bold ${
+                                row.prodQty > 0
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                              }`}
+                            >
+                              {row.prodQty} {u}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 dark:text-slate-300">
+                            {row.generalQty} {u}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-900 dark:text-white">
+                            {currency.format(row.costValue)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {canWriteProduction && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTransferModalState({
+                                      open: true,
+                                      product: row.product,
+                                      direction: "to_production",
+                                    })
+                                  }
+                                  className="rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white hover:bg-blue-700 transition cursor-pointer"
+                                >
+                                  + Apartar
+                                </button>
+                                {row.prodQty > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTransferModalState({
+                                        open: true,
+                                        product: row.product,
+                                        direction: "to_general",
+                                      })
+                                    }
+                                    className="rounded-full border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
+                                  >
+                                    Devolver
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="block md:hidden space-y-3">
+                {productionInventoryRows.map((row) => {
+                  const u = row.product.sale_mode === "weight" ? "kg" : "u.";
+                  return (
+                    <div
+                      key={row.product.id}
+                      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h4 className="font-bold text-slate-900 dark:text-white">
+                            {row.product.name}
+                          </h4>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {row.product.category || "General"}
+                          </span>
+                        </div>
+                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                          {currency.format(row.costValue)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 text-xs dark:bg-slate-800/60">
+                        <div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+                            Stock Producción
+                          </span>
+                          <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                            {row.prodQty} {u}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+                            Stock General
+                          </span>
+                          <span className="font-mono font-bold text-slate-900 dark:text-white">
+                            {row.generalQty} {u}
+                          </span>
+                        </div>
+                      </div>
+                      {canWriteProduction && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTransferModalState({
+                                open: true,
+                                product: row.product,
+                                direction: "to_production",
+                              })
+                            }
+                            className="flex-1 rounded-full bg-blue-600 py-2 text-xs font-bold text-white cursor-pointer"
+                          >
+                            + Apartar a Producción
+                          </button>
+                          {row.prodQty > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTransferModalState({
+                                  open: true,
+                                  product: row.product,
+                                  direction: "to_general",
+                                })
+                              }
+                              className="rounded-full border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                              Devolver
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {/* Últimos movimientos internos */}
+          {productionStockMovements.length > 0 && (
+            <div className="rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Últimos Movimientos de Stock Producción
+              </h3>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {productionStockMovements.slice(0, 12).map((mov) => {
+                  const prod = productsById.get(mov.product_id);
+                  const u = prod?.sale_mode === "weight" ? "kg" : "u.";
+                  const isIn = mov.movement_type === "transfer_in" || mov.movement_type === "reversal";
+                  return (
+                    <div
+                      key={mov.id}
+                      className="flex items-center justify-between gap-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {prod?.name ?? "Producto"}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {dateFormatter.format(new Date(mov.created_at))}
+                          {mov.notes ? ` • ${mov.notes}` : ""}
+                        </p>
+                      </div>
+                      <span
+                        className={`font-mono font-bold shrink-0 ${
+                          isIn
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {isIn ? "+" : "-"}
+                        {mov.quantity} {u}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : activeTab === "stats" ? (
+        /* TAB 4: ESTADÍSTICAS */
+        <ProductionStatsTab
+          orders={orders}
+          productionStock={productionStock}
+          productsById={productsById}
+        />
+      ) : /* TAB 3: HISTORIAL */ filteredOrders.length === 0 ? (
         <div className="rounded-2xl sm:rounded-3xl border-2 border-dashed border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900/60">
           <History size={32} className="mx-auto text-slate-400 mb-2" />
           <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
@@ -671,9 +1059,38 @@ export const ProduccionPage = () => {
         open={Boolean(produceTarget)}
         enriched={produceTarget}
         productsById={productsById}
+        productionStockByProductId={productionStockByProductId}
         isSubmitting={isMutating}
         onClose={() => setProduceTarget(null)}
         onConfirm={handleConfirmProduce}
+      />
+
+      <TransferProductionStockModal
+        open={transferModalState.open}
+        initialProduct={transferModalState.product}
+        initialDirection={transferModalState.direction}
+        products={products}
+        productsById={productsById}
+        productionStockByProductId={productionStockByProductId}
+        onClose={() =>
+          setTransferModalState({ open: false, product: null, direction: "to_production" })
+        }
+        onConfirm={(params) => {
+          const res = transferStockBatch(params);
+          if (res.ok) {
+            const count = params.items.length;
+            toast.success(
+              params.direction === "to_production"
+                ? count === 1
+                  ? `Apartado a Producción: +${params.items[0].quantity} de "${params.items[0].product.name}"`
+                  : `Se apartaron ${count} insumos a Producción (sincronizando en segundo plano)`
+                : count === 1
+                ? `Devuelto a Stock General: +${params.items[0].quantity} de "${params.items[0].product.name}"`
+                : `Se devolvieron ${count} insumos a Stock General`
+            );
+          }
+          return res;
+        }}
       />
     </div>
   );

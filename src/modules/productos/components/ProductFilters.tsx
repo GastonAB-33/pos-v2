@@ -8,6 +8,7 @@ import {
   MoreVertical,
   Package,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -45,6 +46,7 @@ interface ProductFiltersProps {
   onSelectAllFiltered: () => void;
   onClearSelection: () => void;
   onOpenReturnablePackages?: () => void;
+  onOpenCustomPrint?: () => void;
 }
 
 export const ProductFilters = ({
@@ -67,6 +69,7 @@ export const ProductFilters = ({
   onSelectAllFiltered,
   onClearSelection,
   onOpenReturnablePackages,
+  onOpenCustomPrint,
 }: ProductFiltersProps) => {
   const { canRead } = usePermissions();
   const canReadPriceLists = canRead("listas_precios");
@@ -189,9 +192,23 @@ export const ProductFilters = ({
                   aria-hidden="true"
                 />
                 <div
-                  className="absolute right-0 top-full mt-2 z-50 w-52 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900 animate-in fade-in zoom-in-95 duration-100"
+                  className="absolute right-0 top-full mt-2 z-50 w-56 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900 animate-in fade-in zoom-in-95 duration-100"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  {onOpenCustomPrint && (
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 text-left transition-colors"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActionsOpen(false);
+                        onOpenCustomPrint();
+                      }}
+                    >
+                      <Printer className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      Imprimir lista personalizada
+                    </button>
+                  )}
                   {onOpenReturnablePackages && (
                     <button
                       type="button"

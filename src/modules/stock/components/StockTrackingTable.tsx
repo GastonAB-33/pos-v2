@@ -18,6 +18,7 @@ import { PaginationControls } from "@/components/ui/PaginationControls";
 import { usePagination } from "@/hooks/usePagination";
 import type { Product } from "@/types/entities";
 import { downloadXlsx } from "@/utils/xlsx";
+import { exportStockReportPdf } from "@/modules/stock/utils/stock-pdf";
 import {
   matchesProductSearch,
   PRODUCT_SEARCH_SCOPE_OPTIONS,
@@ -403,6 +404,53 @@ export const StockTrackingTable = ({
     setReportMessage(ok ? "Informe descargado correctamente" : "No hay datos para exportar");
   };
 
+  const handleDownloadStatusPdf = (targetStatus?: StockStatus) => {
+    const pdfRows = reportCandidates
+      .map((product) => {
+        const isWeight = product.sale_mode === "weight";
+        const factor = isWeight ? 1000 : 1;
+        const status = getStockStatusFromValues(
+          product.stock_current,
+          product.stock_min,
+          product.stock_max
+        );
+        return {
+          producto: product.name,
+          codigo: product.code ?? "",
+          categoria: product.category ?? "",
+          stock_actual: Number((product.stock_current * factor).toFixed(1)),
+          unidad: isWeight ? "g" : "u.",
+          stock_min: product.stock_min != null ? Number((product.stock_min * factor).toFixed(1)) : "",
+          stock_max:
+            product.stock_max != null && product.stock_max > 0
+              ? Number((product.stock_max * factor).toFixed(1))
+              : "",
+          rawStatus: status,
+          estado: stockStatusLabel[status],
+        };
+      })
+      .filter((row) => (targetStatus ? row.rawStatus === targetStatus : true));
+
+    if (!pdfRows.length) {
+      setReportMessage(
+        targetStatus
+          ? `No hay productos en estado "${stockStatusLabel[targetStatus]}" para exportar`
+          : "No hay productos para exportar"
+      );
+      return;
+    }
+
+    const title = targetStatus
+      ? `Control de Stock - ${stockStatusLabel[targetStatus]}`
+      : "Control de Stock - Listado Completo";
+    const ok = exportStockReportPdf(
+      title,
+      "Reporte de existencias generado desde POS V2",
+      pdfRows
+    );
+    setReportMessage(ok ? "Vista de impresión / PDF lista" : "No se pudo generar el PDF");
+  };
+
   const renderStatusBadge = (status: StockStatus) => {
     switch (status) {
       case "low":
@@ -467,7 +515,7 @@ export const StockTrackingTable = ({
             </button>
 
             {isReportMenuOpen ? (
-              <div className="absolute right-0 top-full z-20 mt-1.5 min-w-[220px] rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900 animate-in fade-in zoom-in-95 duration-100">
+              <div className="absolute right-0 top-full z-20 mt-1.5 min-w-[235px] rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900 animate-in fade-in zoom-in-95 duration-100">
                 <button
                   type="button"
                   className="block w-full rounded-xl px-3 py-2 text-left text-xs font-bold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50 transition-colors"
@@ -477,6 +525,26 @@ export const StockTrackingTable = ({
                   }}
                 >
                   Exportar listado completo (XLSX)
+                </button>
+                <button
+                  type="button"
+                  className="block w-full rounded-xl px-3 py-2 text-left text-xs font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 transition-colors"
+                  onClick={() => {
+                    setIsReportMenuOpen(false);
+                    handleDownloadStatusPdf();
+                  }}
+                >
+                  Exportar listado completo (PDF)
+                </button>
+                <button
+                  type="button"
+                  className="block w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40 transition-colors"
+                  onClick={() => {
+                    setIsReportMenuOpen(false);
+                    handleDownloadStatusPdf("low");
+                  }}
+                >
+                  Solo: Stock bajo (PDF)
                 </button>
                 <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                 {(["low", "normal", "over", "unassigned"] as StockStatus[]).map((status) => (
@@ -489,7 +557,7 @@ export const StockTrackingTable = ({
                       void handleDownloadStatusReport(status);
                     }}
                   >
-                    Solo: {stockStatusLabel[status]}
+                    Solo: {stockStatusLabel[status]} (XLSX)
                   </button>
                 ))}
               </div>

@@ -15,6 +15,8 @@ import type {
   Product,
   ProductionInputMode,
   ProductionOrder,
+  ProductionStockItem,
+  ProductionStockMovement,
   Recipe,
   RecipeItem,
   SaleItem,
@@ -46,9 +48,14 @@ export const useProductionModule = () => {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [recipeItems, setRecipeItems] = useState<RecipeItem[]>([]);
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
+  const [productionStock, setProductionStock] = useState<ProductionStockItem[]>([]);
+  const [productionStockMovements, setProductionStockMovements] = useState<
+    ProductionStockMovement[]
+  >([]);
   const [saleItems, setSaleItems] = useState<SaleItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isMutating, setIsMutating] = useState(false);
+  const [isSyncingBackground, setIsSyncingBackground] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasLoadedOnceRef = useRef(false);
 
@@ -70,16 +77,20 @@ export const useProductionModule = () => {
           loadedTenantId !== tenantId ||
           useProductsStore.getState().products.length === 0;
 
-        const [recipeList, itemList, orderList] = await Promise.all([
+        const [recipeList, itemList, orderList, stockList, movList] = await Promise.all([
           productionService.getRecipesByTenant(tenantId),
           productionService.getRecipeItemsByTenant(tenantId),
-          productionService.getOrdersByTenant(tenantId, 120),
+          productionService.getOrdersByTenant(tenantId, 300),
+          productionService.getProductionStockByTenant(tenantId),
+          productionService.getProductionStockMovementsByTenant(tenantId, 150),
           needsCatalog ? loadCatalog(tenantId, Boolean(options?.forceCatalog)) : Promise.resolve(),
         ]);
 
         setRecipes(recipeList);
         setRecipeItems(itemList);
         setOrders(orderList);
+        setProductionStock(stockList);
+        setProductionStockMovements(movList);
         hasLoadedOnceRef.current = true;
 
         // Consultar ventas solo de los productos con receta (liviano y en paralelo en background)
@@ -120,9 +131,19 @@ export const useProductionModule = () => {
     [products]
   );
 
+  const productionStockByProductId = useMemo(
+    () => new Map(productionStock.map((s) => [s.product_id, s])),
+    [productionStock]
+  );
+
   const recipeProductIdsSet = useMemo(
     () => new Set(recipes.map((r) => r.product_id)),
     [recipes]
+  );
+
+  const recipeIngredientIdsSet = useMemo(
+    () => new Set(recipeItems.map((i) => i.ingredient_product_id)),
+    [recipeItems]
   );
 
   const itemsByRecipeId = useMemo(() => {
@@ -155,7 +176,8 @@ export const useProductionModule = () => {
         recipe,
         items,
         finishedProduct,
-        productsById
+        productsById,
+        productionStockByProductId
       );
 
       const salesAgg = salesByProductId.get(recipe.product_id) ?? { units: 0, revenue: 0 };
@@ -181,7 +203,7 @@ export const useProductionModule = () => {
         },
       };
     });
-  }, [recipes, itemsByRecipeId, productsById, salesByProductId]);
+  }, [recipes, itemsByRecipeId, productsById, productionStockByProductId, salesByProductId]);
 
   const createFinishedProduct = useCallback(
     async (input: {
@@ -247,7 +269,9 @@ export const useProductionModule = () => {
         await loadData({ silent: true });
         return true;
       } catch (err) {
-        setError(formatErrorMessage(err, "No se pudo eliminar la receta (puede tener órdenes asociadas)"));
+        setError(
+          formatErrorMessage(err, "No se pudo eliminar la receta (puede tener órdenes asociadas)")
+        );
         return false;
       } finally {
         setIsMutating(false);
@@ -256,25 +280,158 @@ export const useProductionModule = () => {
     [tenantId, loadData]
   );
 
+  const transferStockBatch = useCallback(
+    (params: {
+      items: Array<{ product: Product; quantity: number }>;
+      direction: "to_production" | "to_general";
+      notes?: string;
+    }): { ok: boolean; error?: string } => {
+      if (!tenantId) return { ok: false, error: "Tenant no disponible" };
+
+      const validItems = params.items
+        .map((i) => ({ product: i.product, qty: Number((Number(i.quantity) || 0).toFixed(4)) }))
+        .filter((i) => i.qty > 0);
+
+      if (validItems.length === 0) {
+        return { ok: false, error: "Agregá al menos un insumo con cantidad mayor a 0" };
+      }
+
+      // Validación sincrónica inmediata
+      for (const { product, qty } of validItems) {
+        const currentGeneral = Number(product.stock_current) || 0;
+        const currentProd = Number(productionStockByProductId.get(product.id)?.quantity) || 0;
+        if (params.direction === "to_production" && qty > currentGeneral) {
+          return {
+            ok: false,
+            error: `Stock general insuficiente para "${product.name}". Disponible: ${currentGeneral}`,
+          };
+        }
+        if (params.direction === "to_general" && qty > currentProd) {
+          return {
+            ok: false,
+            error: `Stock de producción insuficiente para devolver "${product.name}". Disponible: ${currentProd}`,
+          };
+        }
+      }
+
+      setError(null);
+      const snapshotProdMap = new Map(productionStockByProductId);
+      const nowIso = new Date().toISOString();
+
+      // 1. Actualización optimista instantánea (0ms) en memoria y store
+      setProductionStock((prev) => {
+        const nextMap = new Map(prev.map((s) => [s.product_id, { ...s }]));
+        for (const { product, qty } of validItems) {
+          const existing = nextMap.get(product.id);
+          const curProd = Number(existing?.quantity) || 0;
+          const nextProd =
+            params.direction === "to_production"
+              ? Number((curProd + qty).toFixed(4))
+              : Number(Math.max(0, curProd - qty).toFixed(4));
+          if (existing) {
+            existing.quantity = nextProd;
+            existing.updated_at = nowIso;
+          } else {
+            nextMap.set(product.id, {
+              id: `temp-${product.id}-${Date.now()}`,
+              tenant_id: tenantId,
+              product_id: product.id,
+              quantity: nextProd,
+              created_at: nowIso,
+              updated_at: nowIso,
+            });
+          }
+        }
+        return Array.from(nextMap.values());
+      });
+
+      setProductionStockMovements((prev) => {
+        const added: ProductionStockMovement[] = validItems.map(({ product, qty }, idx) => ({
+          id: `temp-mov-${Date.now()}-${idx}`,
+          tenant_id: tenantId,
+          product_id: product.id,
+          movement_type: params.direction === "to_production" ? "transfer_in" : "transfer_out",
+          quantity: qty,
+          reference_id: null,
+          notes:
+            params.notes?.trim() ||
+            (params.direction === "to_production"
+              ? `Apartado a Stock de Producción: ${product.name}`
+              : `Devuelto a Stock General: ${product.name}`),
+          created_by: user?.id ?? null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        }));
+        return [...added, ...prev];
+      });
+
+      for (const { product, qty } of validItems) {
+        const curGeneral = Number(product.stock_current) || 0;
+        const nextGeneral =
+          params.direction === "to_production"
+            ? Number(Math.max(0, curGeneral - qty).toFixed(4))
+            : Number((curGeneral + qty).toFixed(4));
+        upsertProduct({ ...product, stock_current: nextGeneral });
+      }
+
+      // 2. Persistencia en segundo plano (sin bloquear la UI)
+      setIsSyncingBackground(true);
+      void (async () => {
+        try {
+          await productionService.transferProductionStockBatch(tenantId, {
+            items: params.items,
+            direction: params.direction,
+            productionStockByProductId: snapshotProdMap,
+            notes: params.notes,
+            userId: user?.id ?? null,
+          });
+          const [stockList, movList] = await Promise.all([
+            productionService.getProductionStockByTenant(tenantId),
+            productionService.getProductionStockMovementsByTenant(tenantId, 150),
+          ]);
+          setProductionStock(stockList);
+          setProductionStockMovements(movList);
+        } catch (err) {
+          setError(
+            formatErrorMessage(
+              err,
+              "Error al sincronizar el movimiento de stock en segundo plano"
+            )
+          );
+          await loadData({ forceCatalog: true, silent: true });
+        } finally {
+          setIsSyncingBackground(false);
+        }
+      })();
+
+      return { ok: true };
+    },
+    [tenantId, productionStockByProductId, user?.id, upsertProduct, loadData]
+  );
+
   const produceOrder = useCallback(
     async (params: {
       enriched: EnrichedRecipe;
       inputMode: ProductionInputMode;
       amount: number;
       wasteUnits?: number;
+      allowGeneralStockFallback?: boolean;
       notes?: string;
     }): Promise<ProductionOrder | null> => {
       if (!tenantId || !params.enriched.finishedProduct) return null;
       setIsMutating(true);
+      setError(null);
       try {
         const order = await productionService.executeProductionOrder(tenantId, {
           recipe: params.enriched.recipe,
           items: params.enriched.items,
           finishedProduct: params.enriched.finishedProduct,
           productsById,
+          productionStockByProductId,
           inputMode: params.inputMode,
           amount: params.amount,
           wasteUnits: params.wasteUnits,
+          allowGeneralStockFallback: params.allowGeneralStockFallback,
           notes: params.notes,
           userId: user?.id ?? null,
         });
@@ -287,7 +444,7 @@ export const useProductionModule = () => {
         setIsMutating(false);
       }
     },
-    [tenantId, productsById, user?.id, loadData]
+    [tenantId, productsById, productionStockByProductId, user?.id, loadData]
   );
 
   const cancelOrder = useCallback(
@@ -299,6 +456,7 @@ export const useProductionModule = () => {
           tenantId,
           order,
           productsById,
+          productionStockByProductId,
           user?.id ?? null
         );
         await loadData({ forceCatalog: true, silent: true });
@@ -310,7 +468,7 @@ export const useProductionModule = () => {
         setIsMutating(false);
       }
     },
-    [tenantId, productsById, user?.id, loadData]
+    [tenantId, productsById, productionStockByProductId, user?.id, loadData]
   );
 
   const categories = useMemo(() => {
@@ -325,18 +483,24 @@ export const useProductionModule = () => {
     tenantId,
     products,
     productsById,
+    productionStock,
+    productionStockByProductId,
+    productionStockMovements,
     recipeProductIdsSet,
+    recipeIngredientIdsSet,
     categories,
     enrichedRecipes,
     orders,
     isLoading,
     isMutating,
+    isSyncingBackground,
     error,
     setError,
     loadData,
     createFinishedProduct,
     saveRecipe,
     deleteRecipe,
+    transferStockBatch,
     produceOrder,
     cancelOrder,
   };
