@@ -14,6 +14,7 @@ import {
 import { productsService } from "@/services/products.service";
 import { receiptsService } from "@/services/receipts.service";
 import { salesService } from "@/services/sales.service";
+import { usersService } from "@/services/users.service";
 import type {
   BankAccount,
   CurrentAccountMovement,
@@ -488,6 +489,7 @@ export const useCurrentAccount = (
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasOpenCashSession, setHasOpenCashSession] = useState(false);
   const [openCashSessionId, setOpenCashSessionId] = useState<string | null>(null);
+  const [usersById, setUsersById] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<AccountFeedback | null>(null);
 
   const clearFeedback = () => setFeedback(null);
@@ -506,12 +508,13 @@ export const useCurrentAccount = (
       setAccountSummary(createEmptySummary());
       setHasOpenCashSession(false);
       setOpenCashSessionId(null);
+      setUsersById({});
       return;
     }
 
     setIsLoading(true);
     try {
-      const [freshCustomer, list, _currentBalance, openSession, methods, activeBankAccounts, activeOriginBanks, activeInstallmentPlans] = await Promise.all([
+      const [freshCustomer, list, _currentBalance, openSession, methods, activeBankAccounts, activeOriginBanks, activeInstallmentPlans, allUsers] = await Promise.all([
         customersService.getById(tenantId, customer.id),
         currentAccountsService.getByCustomer(tenantId, customer.id),
         currentAccountsService.getCustomerBalance(tenantId, customer.id),
@@ -522,7 +525,14 @@ export const useCurrentAccount = (
         bankAccountsService.getActiveByTenant(tenantId),
         originBanksService.getActiveByTenant(tenantId),
         installmentPlansService.getActiveByTenant(tenantId),
+        usersService.getAllByTenant(tenantId).catch(() => []),
       ]);
+
+      const nextUsersById = (allUsers || []).reduce<Record<string, string>>((acc, u) => {
+        acc[u.id] = u.full_name?.trim() || u.email?.trim() || u.username?.trim() || u.id;
+        return acc;
+      }, {});
+      setUsersById(nextUsersById);
 
       const effectiveCustomer = freshCustomer ?? customer;
 
@@ -1098,6 +1108,7 @@ export const useCurrentAccount = (
     isSubmitting,
     hasOpenCashSession,
     openCashSessionId,
+    usersById,
     feedback,
     clearFeedback,
     reload: loadCurrentAccount,

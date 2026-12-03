@@ -3196,6 +3196,18 @@ export const usePosSale = (tenantId: string | null) => {
     let openSession: { id: string } | null = options?.openCashSessionId
       ? { id: options.openCashSessionId }
       : null;
+
+    if (isOnline && openSession) {
+      const verifiedSessionId = await cashService.resolveActiveOpenSessionId(
+        tenantId,
+        openSession.id
+      );
+      openSession = verifiedSessionId ? { id: verifiedSessionId } : null;
+      if (!verifiedSessionId) {
+        offlineService.updateCachedCashSession(tenantId, null);
+      }
+    }
+
     if (requireOpenSessionForSale || requiresOpenCashSessionForSale) {
       if (!openSession) {
         try {

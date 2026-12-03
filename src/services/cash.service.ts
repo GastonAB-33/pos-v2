@@ -161,11 +161,31 @@ export const cashService = {
   },
   delete: (tenantId: string, id: string) => cashSessionsCrud.delete(tenantId, id),
   createMovement: async (tenantId: string, input: CreateCashMovementInput) => {
-    if (dataProvider === "mock") {
-      return cashMovementsCrud.create(tenantId, input);
+    let effectiveSessionId = input.cash_session_id;
+
+    if (effectiveSessionId) {
+      const resolvedId = await cashService.resolveActiveOpenSessionId(
+        tenantId,
+        effectiveSessionId
+      );
+      if (!resolvedId) {
+        throw new Error(
+          "La sesión de caja ya fue cerrada y no hay otra caja abierta en este momento. Abrí una nueva caja diaria para registrar este movimiento."
+        );
+      }
+      effectiveSessionId = resolvedId;
     }
 
-    const baseRow = createMovementRow(tenantId, input);
+    const sanitizedInput: CreateCashMovementInput = {
+      ...input,
+      cash_session_id: effectiveSessionId,
+    };
+
+    if (dataProvider === "mock") {
+      return cashMovementsCrud.create(tenantId, sanitizedInput);
+    }
+
+    const baseRow = createMovementRow(tenantId, sanitizedInput);
 
     const firstAttempt = await supabase
       .from(dbTables.cash_movements)
@@ -222,6 +242,121 @@ export const cashService = {
 
   getOpenSessionByUser: async (tenantId: string, userId: string) =>
     getLatestOpenSession(tenantId, userId),
+
+  /**
+   * Verifica en vivo que una sesión candidata siga con status='open'.
+   * Si ya está cerrada, limpia caché y devuelve la sesión abierta actual (si existe) o null.
+   */
+  resolveActiveOpenSessionId: async (
+    tenantId: string,
+    candidateSessionId?: string | null
+  ): Promise<string | null> => {
+    try {
+      if (dataProvider === "mock") {
+        const sessions = await cashSessionsCrud.getAllByTenant(tenantId);
+        if (candidateSessionId) {
+          const candidate = sessions.find((s) => s.id === candidateSessionId);
+          if (candidate?.status === "open") return candidate.id;
+          setCachedActiveCashSession(tenantId, null);
+        }
+        const openSession =
+          sessions
+            .filter((s) => s.status === "open")
+            .sort((a, b) => b.opened_at.localeCompare(a.opened_at))[0] ?? null;
+        if (openSession) setCachedActiveCashSession(tenantId, openSession);
+        return openSession?.id ?? null;
+      }
+
+      if (candidateSessionId) {
+        const { data: candidate, error } = await supabase
+          .from(dbTables.cash_sessions)
+          .select("id, status")
+          .eq("tenant_id", tenantId)
+          .eq("id", candidateSessionId)
+          .maybeSingle();
+
+        if (!error && candidate) {
+          if ((candidate as { status?: string }).status === "open") {
+            return candidate.id as string;
+          }
+          // La sesión candidata ya fue cerrada: limpiar caché vieja
+          setCachedActiveCashSession(tenantId, null);
+        }
+      }
+
+      const { data: liveOpen, error: liveErr } = await supabase
+        .from(dbTables.cash_sessions)
+        .select("*")
+        .eq("tenant_id", tenantId)
+        .eq("status", "open")
+        .order("opened_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!liveErr && liveOpen) {
+        const session = liveOpen as CashSession;
+        setCachedActiveCashSession(tenantId, session);
+        return session.id;
+      }
+
+      setCachedActiveCashSession(tenantId, null);
+      return null;
+    } catch {
+      return candidateSessionId ?? null;
+    }
+  },
+
+  /**
+   * Sincroniza el egreso de Caja Diaria cuando una compra es modificada en 2da confirmación.
+   * Si la sesión original sigue abierta, actualiza el monto directo; si ya cerró, registra la diferencia en la sesión abierta actual.
+   */
+  syncPurchaseCashMovement: async (
+    tenantId: string,
+    params: {
+      purchaseId: string;
+      purchaseNumber: string;
+      previousTotal: number;
+      newTotal: number;
+      userId: string | null;
+    }
+  ): Promise<void> => {
+    const delta = Number((params.newTotal - params.previousTotal).toFixed(2));
+    if (Math.abs(delta) < 0.01) return;
+
+    const existingMovements = await cashMovementsCrud.query(tenantId, {
+      eq: { reference_id: params.purchaseId, reference_type: "purchase_payment" },
+    });
+    const expenseMov = existingMovements.find((m) => m.movement_type === "expense");
+    if (!expenseMov) return;
+
+    const session = await cashSessionsCrud.getById(tenantId, expenseMov.cash_session_id);
+    if (session?.status === "open") {
+      // Solo ajustar directo si no fue un pago combinado parcial (el monto coincidía con el total previo)
+      const isFullDailyPayment = Math.abs(expenseMov.amount - params.previousTotal) < 0.05;
+      const updatedAmount = isFullDailyPayment
+        ? Number(params.newTotal.toFixed(2))
+        : Math.max(0.01, Number((expenseMov.amount + delta).toFixed(2)));
+      await cashMovementsCrud.update(tenantId, expenseMov.id, {
+        amount: updatedAmount,
+      });
+      return;
+    }
+
+    // Si la sesión original ya cerró, registrar el ajuste en la caja abierta actual sin mutar la cerrada
+    const liveOpenId = await cashService.resolveActiveOpenSessionId(tenantId, null);
+    if (!liveOpenId) return;
+
+    await cashService.createMovement(tenantId, {
+      cash_session_id: liveOpenId,
+      movement_type: delta > 0 ? "expense" : "income",
+      amount: Math.abs(delta),
+      currency_code: "ARS",
+      reference_type: "purchase_payment_adjustment",
+      reference_id: params.purchaseId,
+      notes: `Ajuste revisión compra ${params.purchaseNumber} ($${params.previousTotal.toFixed(2)} → $${params.newTotal.toFixed(2)})`,
+      created_by: params.userId,
+    });
+  },
 
   getAllMovementsByTenant: async (tenantId: string) => {
     const rows = await cashMovementsCrud.getAllByTenant(tenantId);

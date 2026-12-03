@@ -5,7 +5,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
-import { FileText, Calendar } from "lucide-react";
+import { FileText, Calendar, User } from "lucide-react";
 import { ModalCloseButton } from "@/components/ui/ModalCloseButton";
 import { cn } from "@/utils/cn";
 import type { CurrentAccountMovement } from "@/types/entities";
@@ -24,6 +24,8 @@ interface CurrentAccountMovementsTableProps {
   saleDetailsById?: Record<string, CurrentAccountSaleDetail>;
   accountSummary: CurrentAccountSummary;
   pendingAllocationsByMovementId?: Record<string, PendingDebtAllocation>;
+  usersById?: Record<string, string>;
+  customerName?: string;
 }
 
 const columnHelper = createColumnHelper<CurrentAccountMovement>();
@@ -40,6 +42,32 @@ const movementTypeLabels: Record<CurrentAccountMovement["type"], string> = {
   adjustment: "Ajuste",
 };
 
+const movementTicketTitle: Record<CurrentAccountMovement["type"], string> = {
+  debt: "Comprobante de Deuda en Cuenta Corriente",
+  payment: "Comprobante de Pago en Cuenta Corriente",
+  adjustment: "Comprobante de Ajuste en Cuenta Corriente",
+};
+
+const formatMovementDateTime = (rawDate: string | null | undefined): string => {
+  if (!rawDate) return "-";
+  const trimmed = rawDate.trim();
+  const hasExplicitTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed);
+  const normalized = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(trimmed) && !hasExplicitTz
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed;
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return rawDate;
+  return parsed.toLocaleString("es-AR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+};
+
 const roundAmount = (value: number): number => Number(value.toFixed(2));
 
 export const CurrentAccountMovementsTable = ({
@@ -47,8 +75,18 @@ export const CurrentAccountMovementsTable = ({
   saleDetailsById = {},
   accountSummary,
   pendingAllocationsByMovementId = {},
+  usersById = {},
+  customerName,
 }: CurrentAccountMovementsTableProps) => {
-  const [ticketSaleDetail, setTicketSaleDetail] = useState<CurrentAccountSaleDetail | null>(null);
+  const [ticketState, setTicketState] = useState<{
+    movement: CurrentAccountMovement;
+    saleDetail: CurrentAccountSaleDetail | null;
+  } | null>(null);
+
+  const resolveRegisteredBy = (createdBy: string | null | undefined): string => {
+    if (!createdBy) return "No registrado";
+    return usersById[createdBy] || createdBy;
+  };
 
   const sortedMovements = useMemo(
     () => [...movements].sort((a, b) => b.created_at.localeCompare(a.created_at)),
@@ -92,7 +130,7 @@ export const CurrentAccountMovementsTable = ({
   const columns = [
     columnHelper.accessor("created_at", {
       header: "Fecha",
-      cell: (info) => new Date(info.getValue()).toLocaleString("es-AR"),
+      cell: (info) => formatMovementDateTime(info.getValue()),
     }),
     columnHelper.accessor("type", {
       header: "Tipo",
@@ -162,17 +200,16 @@ export const CurrentAccountMovementsTable = ({
       header: "Ticket",
       cell: (info) => {
         const movement = info.row.original;
-        if (!movement.sale_id) return "-";
-        const saleDetail = saleDetailsById[movement.sale_id];
-        if (!saleDetail) return "Sin ticket";
+        const saleDetail = movement.sale_id ? (saleDetailsById[movement.sale_id] ?? null) : null;
 
         return (
           <button
             type="button"
-            className="rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition-all cursor-pointer"
-            onClick={() => setTicketSaleDetail(saleDetail)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition-all cursor-pointer"
+            onClick={() => setTicketState({ movement, saleDetail })}
           >
-            Ver ticket
+            <FileText size={13} className="text-blue-600 dark:text-blue-400" />
+            <span>Ver ticket</span>
           </button>
         );
       },
@@ -264,13 +301,7 @@ export const CurrentAccountMovementsTable = ({
                 </span>
 
                 <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  {new Date(movement.created_at).toLocaleString("es-AR", {
-                    day: "2-digit",
-                    month: "2-digit",
-                    year: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
+                  {formatMovementDateTime(movement.created_at)}
                 </span>
               </div>
 
@@ -310,17 +341,15 @@ export const CurrentAccountMovementsTable = ({
                   </span>
                 </div>
 
-                {saleDetail && (
-                  <button
-                    type="button"
-                    onClick={() => setTicketSaleDetail(saleDetail)}
-                    className="!rounded-full h-8 px-3 inline-flex items-center gap-1.5 border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-200 shadow-2xs text-xs font-semibold active:scale-95 transition-all cursor-pointer"
-                    title="Ver comprobante"
-                  >
-                    <FileText size={13} className="text-blue-600 dark:text-blue-400" />
-                    <span>Ver ticket</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setTicketState({ movement, saleDetail: saleDetail ?? null })}
+                  className="!rounded-full h-8 px-3 inline-flex items-center gap-1.5 border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-200 shadow-2xs text-xs font-semibold active:scale-95 transition-all cursor-pointer"
+                  title="Ver comprobante"
+                >
+                  <FileText size={13} className="text-blue-600 dark:text-blue-400" />
+                  <span>Ver ticket</span>
+                </button>
               </div>
 
               {/* Zona 4: Sub-panel para Saldo Actualizado y Observación */}
@@ -354,7 +383,7 @@ export const CurrentAccountMovementsTable = ({
         })}
       </div>
 
-      {ticketSaleDetail ? (
+      {ticketState && ticketState.saleDetail ? (
         <section className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="relative z-10 w-full max-w-2xl rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] flex flex-col">
             {/* Cabecera */}
@@ -366,31 +395,34 @@ export const CurrentAccountMovementsTable = ({
                 </h3>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
                   <span>
-                    Venta: <strong className="text-slate-700 dark:text-slate-300">{formatDisplaySaleNumber(ticketSaleDetail.sale_number)}</strong>
+                    Venta: <strong className="text-slate-700 dark:text-slate-300">{formatDisplaySaleNumber(ticketState.saleDetail.sale_number)}</strong>
                   </span>
-                  {ticketSaleDetail.receipt_number && (
+                  {ticketState.saleDetail.receipt_number && (
                     <span>
-                      • Ticket: <strong className="text-slate-700 dark:text-slate-300">{formatDisplayReceiptNumber(ticketSaleDetail.receipt_number)}</strong>
+                      • Ticket: <strong className="text-slate-700 dark:text-slate-300">{formatDisplayReceiptNumber(ticketState.saleDetail.receipt_number)}</strong>
                     </span>
                   )}
-                  {ticketSaleDetail.sale_date && (
-                    <span className="flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                      {new Date(ticketSaleDetail.sale_date).toLocaleString("es-AR")}
-                    </span>
-                  )}
+                  <span className="flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                    {formatMovementDateTime(ticketState.saleDetail.sale_date || ticketState.movement.created_at)}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <User className="h-3.5 w-3.5 text-slate-400" />
+                    Registrado por: <strong className="text-slate-700 dark:text-slate-300">{resolveRegisteredBy(ticketState.movement.created_by)}</strong>
+                  </span>
                 </div>
 
                 {/* Pago o Pago Combinado */}
                 {(() => {
+                  const saleDetail = ticketState.saleDetail;
                   const payments =
-                    ticketSaleDetail.payments && ticketSaleDetail.payments.length > 0
-                      ? ticketSaleDetail.payments
+                    saleDetail.payments && saleDetail.payments.length > 0
+                      ? saleDetail.payments
                       : [
                           {
                             method_code: "current_account",
-                            method_name: ticketSaleDetail.receipt_payment_method || "Cuenta Corriente",
-                            amount: ticketSaleDetail.sale_total,
+                            method_name: saleDetail.receipt_payment_method || "Cuenta Corriente",
+                            amount: saleDetail.sale_total,
                           },
                         ];
                   const isSplit = payments.length > 1;
@@ -415,7 +447,7 @@ export const CurrentAccountMovementsTable = ({
                   );
                 })()}
               </div>
-              <ModalCloseButton label="Cerrar ticket" onClick={() => setTicketSaleDetail(null)} />
+              <ModalCloseButton label="Cerrar ticket" onClick={() => setTicketState(null)} />
             </div>
 
             {/* Contenido con scroll */}
@@ -435,7 +467,7 @@ export const CurrentAccountMovementsTable = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
-                    {ticketSaleDetail.items.map((item) => (
+                    {ticketState.saleDetail.items.map((item) => (
                       <tr key={`${item.product_id}-${item.product_name}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-3 py-2 font-medium">{item.product_name}</td>
                         <td className="px-3 py-2 font-mono text-right">{item.quantity.toLocaleString("es-AR")}</td>
@@ -453,16 +485,16 @@ export const CurrentAccountMovementsTable = ({
                         Total Comprobante:
                       </td>
                       <td className="px-3 py-2 text-right font-mono text-sm text-slate-900 dark:text-slate-100">
-                        {currency.format(ticketSaleDetail.sale_total)}
+                        {currency.format(ticketState.saleDetail.sale_total)}
                       </td>
                     </tr>
                   </tfoot>
                 </table>
               </div>
 
-              {ticketSaleDetail.receipt_notes && (
+              {ticketState.saleDetail.receipt_notes && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 italic pt-1">
-                  Nota del ticket: {ticketSaleDetail.receipt_notes}
+                  Nota del ticket: {ticketState.saleDetail.receipt_notes}
                 </p>
               )}
             </div>
@@ -471,7 +503,92 @@ export const CurrentAccountMovementsTable = ({
             <div className="flex justify-end pt-3 border-t border-slate-200/80 dark:border-slate-800 shrink-0">
               <button
                 type="button"
-                onClick={() => setTicketSaleDetail(null)}
+                onClick={() => setTicketState(null)}
+                className="rounded-xl bg-slate-900 hover:bg-slate-800 px-5 py-2 text-xs font-semibold text-white dark:bg-slate-800 dark:hover:bg-slate-700 transition cursor-pointer active:scale-95"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : ticketState ? (
+        <section className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="relative z-10 w-full max-w-md rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200/80 pb-3 dark:border-slate-800">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider">
+                  {movementTypeLabels[ticketState.movement.type] ?? ticketState.movement.type}
+                </span>
+                <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-slate-100">
+                  {movementTicketTitle[ticketState.movement.type] ?? "Comprobante de Movimiento"}
+                </h3>
+                {customerName && (
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">
+                    Cliente: <strong className="text-slate-700 dark:text-slate-200">{customerName}</strong>
+                  </p>
+                )}
+              </div>
+              <ModalCloseButton label="Cerrar comprobante" onClick={() => setTicketState(null)} />
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5" /> Fecha y hora:
+                </span>
+                <strong className="font-mono text-slate-900 dark:text-slate-100">
+                  {formatMovementDateTime(ticketState.movement.created_at)}
+                </strong>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <User className="h-3.5 w-3.5" /> Registrado por:
+                </span>
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {resolveRegisteredBy(ticketState.movement.created_by)}
+                </strong>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Importe del movimiento:</span>
+                <strong
+                  className={cn(
+                    "text-base font-black font-mono",
+                    ticketState.movement.type === "debt"
+                      ? "text-rose-600 dark:text-rose-400"
+                      : ticketState.movement.type === "payment"
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-slate-900 dark:text-slate-100"
+                  )}
+                >
+                  {currency.format(ticketState.movement.amount)}
+                </strong>
+              </div>
+
+              {ticketState.movement.balance_after != null && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Saldo posterior registrado:</span>
+                  <strong className="font-mono text-slate-800 dark:text-slate-200">
+                    {currency.format(ticketState.movement.balance_after)}
+                  </strong>
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                  Observación / Detalle
+                </span>
+                <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                  {ticketState.movement.notes || "Sin observaciones adicionales."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setTicketState(null)}
                 className="rounded-xl bg-slate-900 hover:bg-slate-800 px-5 py-2 text-xs font-semibold text-white dark:bg-slate-800 dark:hover:bg-slate-700 transition cursor-pointer active:scale-95"
               >
                 Cerrar

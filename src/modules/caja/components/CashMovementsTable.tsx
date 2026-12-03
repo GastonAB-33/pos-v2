@@ -24,11 +24,12 @@ import {
   ShoppingBag,
   Sliders,
   SlidersHorizontal,
+  Truck,
   User,
   UserCheck,
   X,
 } from "lucide-react";
-import type { BankAccount, CashMovement, Invoice, PaymentMethod, Sale } from "@/types/entities";
+import type { BankAccount, CashMovement, Invoice, PaymentMethod, Purchase, Sale, Supplier } from "@/types/entities";
 import { formatLocalTime } from "@/modules/caja/utils/cash-date.utils";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { cn } from "@/utils/cn";
@@ -46,7 +47,10 @@ interface CashMovementsTableProps {
   saleNumbersById?: Record<string, string>;
   salesById?: Record<string, Sale>;
   invoicesBySaleId?: Record<string, Invoice[]>;
+  purchasesById?: Record<string, Purchase>;
+  suppliersById?: Record<string, Supplier>;
   onViewSaleDocument?: (saleId: string, preferredTab?: "ticket" | "invoice") => void;
+  onViewPurchaseDetail?: (purchaseId: string) => void;
   blindMode?: boolean;
 }
 
@@ -343,7 +347,10 @@ export const CashMovementsTable = ({
   saleNumbersById = {},
   salesById = {},
   invoicesBySaleId = {},
+  purchasesById = {},
+  suppliersById = {},
   onViewSaleDocument,
+  onViewPurchaseDetail,
   blindMode = false,
 }: CashMovementsTableProps) => {
   // Estados para filtros interactivos
@@ -394,7 +401,31 @@ export const CashMovementsTable = ({
     }
   };
 
+  const getSupplierNameForMovement = (movement: CashMovement): string | null => {
+    if (getMovementCategory(movement) !== "purchase" || !movement.reference_id) return null;
+    const purchase = purchasesById[movement.reference_id];
+    if (!purchase?.supplier_id) return null;
+    return suppliersById[purchase.supplier_id]?.name ?? null;
+  };
+
   const renderSaleDocumentButton = (movement: CashMovement, isMobile = false) => {
+    if (getMovementCategory(movement) === "purchase" && movement.reference_id && onViewPurchaseDetail) {
+      const purchaseId = movement.reference_id;
+      return (
+        <div className={isMobile ? "" : "text-right"}>
+          <button
+            type="button"
+            className="h-7 inline-flex items-center gap-1 px-2.5 text-[11px] font-bold text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-950/60 hover:bg-orange-100 dark:hover:bg-orange-900/60 border border-orange-300 dark:border-orange-800 rounded-lg transition-colors shadow-2xs cursor-pointer"
+            onClick={() => onViewPurchaseDetail(purchaseId)}
+            title="Ver detalle completo de la compra (productos, impuestos y medios de pago)"
+          >
+            <FileText className="h-3 w-3 text-orange-600 dark:text-orange-400" />
+            <span>Ver compra</span>
+          </button>
+        </div>
+      );
+    }
+
     if (movement.movement_type !== "sale_payment" || !movement.reference_id) {
       return isMobile ? null : <div className="text-right text-slate-400 dark:text-slate-600">-</div>;
     }
@@ -558,6 +589,7 @@ export const CashMovementsTable = ({
         const pm = getPaymentMethodInfo(m, saleBankAccountsById, bankAccounts);
         const bankName = (pm.bankAccountName || "").toLowerCase();
         const holderName = (pm.bankAccountHolder || "").toLowerCase();
+        const supplierName = (getSupplierNameForMovement(m) || "").toLowerCase();
 
         return (
           rawSaleNumber.includes(q) ||
@@ -568,7 +600,8 @@ export const CashMovementsTable = ({
           refType.includes(q) ||
           amountStr.includes(q) ||
           bankName.includes(q) ||
-          holderName.includes(q)
+          holderName.includes(q) ||
+          supplierName.includes(q)
         );
       });
     }
@@ -715,6 +748,22 @@ export const CashMovementsTable = ({
           },
         }
       ),
+      columnHelper.display({
+        id: "supplier",
+        header: () => <span>Proveedor</span>,
+        cell: (info) => {
+          const supplierName = getSupplierNameForMovement(info.row.original);
+          if (!supplierName) {
+            return <span className="text-slate-400 dark:text-slate-600">-</span>;
+          }
+          return (
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 max-w-[180px] truncate" title={supplierName}>
+              <Truck className="h-3.5 w-3.5 text-orange-500 shrink-0" />
+              <span className="truncate">{supplierName}</span>
+            </div>
+          );
+        },
+      }),
       columnHelper.accessor("created_by", {
         header: ({ column }) => (
           <div
@@ -791,7 +840,7 @@ export const CashMovementsTable = ({
         cell: (info) => renderSaleDocumentButton(info.row.original, false),
       }),
     ],
-    [bankAccounts, blindMode, onViewSaleDocument, saleBankAccountsById, saleNumbersById, usersById, salesById, invoicesBySaleId, openDocDropdownSaleId]
+    [bankAccounts, blindMode, onViewSaleDocument, onViewPurchaseDetail, purchasesById, suppliersById, saleBankAccountsById, saleNumbersById, usersById, salesById, invoicesBySaleId, openDocDropdownSaleId]
   );
 
   const table = useReactTable({
@@ -1069,6 +1118,16 @@ export const CashMovementsTable = ({
                         {subtitle}
                       </p>
                     )}
+                    {(() => {
+                      const supplierName = getSupplierNameForMovement(movement);
+                      if (!supplierName) return null;
+                      return (
+                        <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-700 dark:text-orange-300 pt-0.5">
+                          <Truck className="h-3 w-3 shrink-0" />
+                          <span>Proveedor: {supplierName}</span>
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   {/* Zona 3: KPI Principal (Importe con micro-label) & Botón de Acción Comprobante */}

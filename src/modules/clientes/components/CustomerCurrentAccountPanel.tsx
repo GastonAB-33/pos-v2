@@ -89,6 +89,7 @@ export const CustomerCurrentAccountPanel = ({
     isLoading,
     isSubmitting,
     hasOpenCashSession,
+    usersById,
     feedback,
     clearFeedback,
     reload,
@@ -587,6 +588,8 @@ export const CustomerCurrentAccountPanel = ({
           saleDetailsById={saleDetailsById}
           accountSummary={accountSummary}
           pendingAllocationsByMovementId={pendingAllocationsByMovementId}
+          usersById={usersById}
+          customerName={currentCustomer.full_name}
         />
       )}
 

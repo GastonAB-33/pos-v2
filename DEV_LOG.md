@@ -18,6 +18,34 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-03] - Blindaje de Sesiones Cerradas en Caja, POS y Revisión de Compras
+* **Zona:** `src/services/cash.service.ts`, `src/modules/compras/hooks/usePurchasesModule.ts`, `src/modules/pos/hooks/usePosSale.ts`
+* **Objetivo:** Prevenir descuadres entre turnos (Turno Mañana / Turno Noche) causados por inyección de movimientos sobre sesiones ya cerradas y por diferencias al editar totales en la segunda confirmación de compras.
+* **Cambios:**
+  * **Guardia en `cashService.createMovement` y `resolveActiveOpenSessionId`:** Antes de registrar cualquier movimiento en `cash_movements`, verifica en vivo en Supabase que la `cash_session` siga en estado `open`. Si ya fue cerrada, limpia caché y redirige a la sesión abierta vigente (o lanza error claro si no hay caja abierta).
+  * **Validación en vivo en POS (`usePosSale.ts`):** Verifica antes de cerrar la venta online que `openCashSessionId` siga abierta en la nube; si cerró, limpia la caché en `localStorage` para no inyectar ventas nuevas en turnos anteriores cerrados.
+  * **Compras (`usePurchasesModule.ts`):**
+    * `confirmPurchase` consulta siempre en vivo la caja abierta actual al pagar con `Caja Diaria` (sin confiar en `openCashSession` cacheado en `usePurchasesStore`).
+    * `confirmPurchaseReview` sincroniza automáticamente `cash_movements` mediante `cashService.syncPurchaseCashMovement` cuando el administrador modifica cantidades/costos/IVA y cambia el `total` de la compra (actualizando el egreso si la caja sigue abierta o registrando el ajuste en la caja abierta actual si la original ya cerró).
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-03] - Compras: Fix Escritura de Decimales con Punto/Coma en Impuesto Agregado
+* **Zona:** `src/modules/compras/components/PurchaseCart.tsx`
+* **Objetivo:** Permitir escribir libremente montos con punto o coma decimal (ej. `4536.26`) en el campo **Imp. Agregado** sin que se borre el separador decimal al tipear.
+* **Cambios:**
+  * Se cambió el input `purchase-extra-tax-input` de `type="number"` a `type="text"` con `inputMode="decimal"` y validación de hasta 2 decimales.
+  * Se ajustó el `useEffect` de `extraTaxAmount` (y `vatPercent`) para conservar el borrador de texto mientras coincida numéricamente con el estado, evitando perder el `.` o `,` intermedio al escribir.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-03] - Cuentas Corrientes Clientes: Horario 24h Consistente y Ticket Universal con Usuario Registrador
+* **Zona:** `src/modules/clientes/components/CurrentAccountMovementsTable.tsx`, `src/modules/clientes/components/CustomerCurrentAccountPanel.tsx`, `src/modules/clientes/hooks/useCurrentAccount.ts`
+* **Objetivo:** Unificar el formato horario a 24hs con normalización UTC/local, y garantizar que todo movimiento (venta, pago, deuda manual o ajuste) tenga botón **Ver ticket** mostrando quién registró el movimiento.
+* **Cambios:**
+  * Se agregó `formatMovementDateTime` (`hour12: false` y normalización de timestamps ISO sin zona horaria explícita) en `CurrentAccountMovementsTable.tsx` para la tabla desktop, tarjetas móviles y modales de ticket.
+  * `useCurrentAccount.ts` ahora carga el diccionario `usersById` del comercio y lo pasa a `CurrentAccountMovementsTable.tsx`.
+  * El botón **Ver ticket** se muestra para todos los movimientos (ventas, pagos, deudas manuales y ajustes); los comprobantes de venta muestran `Registrado por: <usuario>`, y los movimientos sin venta abren un modal de comprobante propio con fecha, usuario registrador, importe, saldo resultante y observaciones.
+* **Próximos pasos:** Verificado con `npm run build`.
+
 ### [2026-12-02] - Carga Rápida de Gramos en 2 Pasos para Pesables desde Buscador POS
 * **Zona:** `src/modules/pos/components/PosSmartView.tsx`
 * **Objetivo:** Permitir cargar el peso exacto en gramos con el teclado antes de agregar un producto pesable al carrito del POS (1er `Enter` habilita y enfoca el campo de gramos; 2do `Enter` agrega al carrito con el peso ingresado).
@@ -423,6 +451,15 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
     * **Chip de Filtro Activo:** Cuando el filtro está activo, se muestra el chip correspondiente con botón de remoción rápida.
     * **Contador de Filtros:** Se actualizó `activeAdvancedFiltersCount` para contabilizar la modalidad seleccionada.
 * **Próximos pasos:** Ninguno pendiente; verificado con `npm run build` sin errores de compilación ni tipos.
+
+### [2026-12-03] - Columna Proveedor y Detalle Completo de Compra en Movimientos de Caja Diaria
+* **Zona:** `src/modules/caja/store/cash.store.ts`, `src/modules/caja/hooks/useCashModule.ts`, `src/modules/caja/components/CashMovementsTable.tsx`, `src/modules/caja/pages/CajaPage.tsx`, `src/modules/compras/components/PurchaseDetailModal.tsx`
+* **Objetivo:** Permitir identificar al proveedor directamente en la tabla de movimientos de Caja Diaria y abrir el comprobante completo de la compra (productos, impuestos y medios de pago) sin salir de Caja.
+* **Cambios:**
+  * **`cash.store.ts` & `useCashModule.ts`:** Se cargan `purchasesById` y `suppliersById` para las compras referenciadas en movimientos de caja, bancos y tesorería.
+  * **`CashMovementsTable.tsx`:** Se agregó la columna `Proveedor` (y búsqueda por nombre de proveedor + visualización en tarjetas móviles) y el botón `Ver compra` en la columna `Comprobante`.
+  * **`PurchaseDetailModal.tsx` & `CajaPage.tsx`:** Nuevo modal reutilizable que muestra cabecera del comprobante, proveedor, medio de pago, desglose de impuestos (`Subtotal`, `IVA`, `Percep. / Otros imp.`, `Total`), productos comprados con variación de costos y adjuntos de factura física.
+* **Próximos pasos:** Verificado con `npm run build`; listo para commit/push.
 
 ### [2026-12-02] - Modal Completo y Exclusión en Top Productos Vendidos + Fix Barras en Estadísticas
 * **Zona:** `src/modules/dashboard/pages/DashboardPage.tsx`, `src/modules/dashboard/hooks/useDashboardAnalytics.ts`, `src/modules/dashboard/components/TopProductsModal.tsx`

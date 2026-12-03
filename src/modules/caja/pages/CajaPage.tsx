@@ -33,6 +33,7 @@ import {
   formatLocalTime,
 } from "@/modules/caja/utils/cash-date.utils";
 import { ManualCashMovementModal } from "@/modules/caja/components/ManualCashMovementModal";
+import { PurchaseDetailModal } from "@/modules/compras/components/PurchaseDetailModal";
 import { CashMovementsTable } from "@/modules/caja/components/CashMovementsTable";
 import { CashOpenForm } from "@/modules/caja/components/CashOpenForm";
 import { CashSessionCloseDetailModal } from "@/modules/caja/components/CashSessionCloseDetailModal";
@@ -112,6 +113,7 @@ export const CajaPage = () => {
   const [selectedCloseSession, setSelectedCloseSession] = useState<CashSession | null>(null);
   const [selectedCloseDateSessions, setSelectedCloseDateSessions] = useState<CashSession[]>([]);
   const [detailSessionId, setDetailSessionId] = useState<string | null>(null);
+  const [detailPurchaseId, setDetailPurchaseId] = useState<string | null>(null);
   const [isShiftPopoverOpen, setIsShiftPopoverOpen] = useState(false);
   const [isBillsPopoverOpen, setIsBillsPopoverOpen] = useState(false);
   const [isDeferredOpeningModalOpen, setIsDeferredOpeningModalOpen] = useState(false);
@@ -128,6 +130,8 @@ export const CajaPage = () => {
     saleNumbersById,
     salesById,
     invoicesBySaleId,
+    purchasesById,
+    suppliersById,
     cashSettings,
     currentSessionSummary,
     currentSessionIncomeSummary,
@@ -912,7 +916,10 @@ export const CajaPage = () => {
                 paymentMethods={paymentMethods}
                 usersById={usersById}
                 saleNumbersById={saleNumbersById}
+                purchasesById={purchasesById}
+                suppliersById={suppliersById}
                 onViewSaleDocument={handleViewSaleDocument}
+                onViewPurchaseDetail={(purchaseId) => setDetailPurchaseId(purchaseId)}
                 blindMode={isBlindModeActive}
               />
             </div>
@@ -1843,7 +1850,10 @@ export const CajaPage = () => {
                   saleNumbersById={saleNumbersById}
                   salesById={salesById}
                   invoicesBySaleId={invoicesBySaleId}
+                  purchasesById={purchasesById}
+                  suppliersById={suppliersById}
                   onViewSaleDocument={handleViewSaleDocument}
+                  onViewPurchaseDetail={(purchaseId) => setDetailPurchaseId(purchaseId)}
                   blindMode={isBlindModeActive && activeDetailDate === dailyDate}
                 />
               )}
@@ -1909,6 +1919,20 @@ export const CajaPage = () => {
           setSelectedCloseDateSessions([]);
         }}
         usersById={usersById}
+      />
+
+      {/* MODAL: Detalle de Compra a Proveedor desde Caja */}
+      <PurchaseDetailModal
+        open={Boolean(detailPurchaseId)}
+        tenantId={tenantId}
+        purchase={detailPurchaseId ? purchasesById[detailPurchaseId] ?? null : null}
+        supplierName={
+          detailPurchaseId && purchasesById[detailPurchaseId]?.supplier_id
+            ? suppliersById[purchasesById[detailPurchaseId].supplier_id]?.name
+            : undefined
+        }
+        usersById={usersById}
+        onClose={() => setDetailPurchaseId(null)}
       />
     </div>
   );
