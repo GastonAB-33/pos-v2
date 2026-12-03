@@ -687,14 +687,15 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
         : 0;
 
       const hasGeneralCash = generalCashAmount > 0;
-      let activeCashSession = openCashSession;
+      let activeCashSession = null;
 
-      if (hasDailyCash && !activeCashSession) {
+      if (hasDailyCash) {
         activeCashSession =
           userId != null
             ? (await cashService.getOpenSessionByUser(tenantId, userId)) ??
               (await cashService.getOpenSession(tenantId))
             : await cashService.getOpenSession(tenantId);
+        usePurchasesStore.setState({ openCashSession: activeCashSession });
       }
 
       const selectedBank =
@@ -1266,6 +1267,24 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
         vat_total: payload.vatTotal,
         total: payload.total,
       });
+
+      // 4b. Sincronizar egreso en Caja Diaria si cambió el total de la compra durante la revisión
+      if (existingPurchase && Math.abs(payload.total - existingPurchase.total) >= 0.01) {
+        try {
+          await cashService.syncPurchaseCashMovement(tenantId, {
+            purchaseId: payload.purchaseId,
+            purchaseNumber: existingPurchase.purchase_number,
+            previousTotal: existingPurchase.total,
+            newTotal: payload.total,
+            userId,
+          });
+        } catch (syncCashErr) {
+          console.warn(
+            "[usePurchasesModule] No se pudo sincronizar el movimiento de caja tras revisar compra:",
+            syncCashErr
+          );
+        }
+      }
 
       // 5. Actualizar store local reactivamente
       setPurchases((prev) =>

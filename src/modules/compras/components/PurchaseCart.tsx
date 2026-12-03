@@ -346,11 +346,21 @@ export const PurchaseCart = ({
   );
 
   useEffect(() => {
-    setVatDraft(null);
+    setVatDraft((current) => {
+      if (current === null) return null;
+      const parsed = Number(current.trim().replace(",", "."));
+      return Number.isFinite(parsed) && parsed === vatPercent ? current : null;
+    });
   }, [vatPercent]);
 
   useEffect(() => {
-    setExtraTaxDraft(null);
+    setExtraTaxDraft((current) => {
+      if (current === null) return null;
+      const parsed = Number(current.trim().replace(",", "."));
+      return Number.isFinite(parsed) && Math.round(parsed * 100) / 100 === extraTaxAmount
+        ? current
+        : null;
+    });
   }, [extraTaxAmount]);
 
   const getUnitLabel = (item: PurchaseCartItemView) =>
@@ -1327,10 +1337,8 @@ export const PurchaseCart = ({
                   <div className="flex items-center">
                     <input
                       id="purchase-extra-tax-input"
-                      type="number"
+                      type="text"
                       inputMode="decimal"
-                      step="0.01"
-                      min="0"
                       autoComplete="off"
                       autoCorrect="off"
                       autoCapitalize="off"
@@ -1340,9 +1348,10 @@ export const PurchaseCart = ({
                       onFocus={handleNumericInputFocus}
                       onChange={(e) => {
                         const raw = e.target.value;
+                        if (raw !== "" && !/^[0-9]*[.,]?[0-9]{0,2}$/.test(raw)) return;
                         setExtraTaxDraft(raw);
                         const val = raw.trim().replace(",", ".");
-                        if (val === "") {
+                        if (val === "" || val === ".") {
                           onExtraTaxAmountChange?.(0);
                         } else {
                           const parsed = Number(val);
@@ -1354,7 +1363,7 @@ export const PurchaseCart = ({
                       onBlur={() => setExtraTaxDraft(null)}
                       disabled={disabled || !canWrite}
                       placeholder="0.00"
-                      className="w-20 sm:w-24 rounded border border-slate-300 bg-white px-2 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-900 transition focus:border-purple-500 focus:outline-none dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"
+                      className="w-24 sm:w-28 rounded border border-slate-300 bg-white px-2 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-900 transition focus:border-purple-500 focus:outline-none dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"
                     />
                   </div>
                 </div>

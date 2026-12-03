@@ -6,8 +6,10 @@ import { generalCashService } from "@/services/general-cash.service";
 import { currentAccountsService } from "@/services/current-accounts.service";
 import { customersService } from "@/services/customers.service";
 import { paymentMethodsService } from "@/services/payment-methods.service";
+import { purchasesService } from "@/services/purchases.service";
 import { salesService } from "@/services/sales.service";
 import { settingsService } from "@/services/settings.service";
+import { suppliersService } from "@/services/suppliers.service";
 import { usersService } from "@/services/users.service";
 import { invoicesService } from "@/services/invoices.service";
 import type {
@@ -20,8 +22,10 @@ import type {
   Customer,
   GeneralCashMovement,
   PaymentMethod,
+  Purchase,
   Sale,
   SalePayment,
+  Supplier,
   Invoice,
 } from "@/types/entities";
 
@@ -56,6 +60,8 @@ interface CashStoreState {
   salePayments: SalePayment[];
   salesById: Record<string, Sale>;
   invoicesBySaleId: Record<string, Invoice[]>;
+  purchasesById: Record<string, Purchase>;
+  suppliersById: Record<string, Supplier>;
   usersById: Record<string, string>;
   cashSettings: CashSettings;
   loadedTenantId: string | null;
@@ -81,6 +87,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
   salePayments: [],
   salesById: {},
   invoicesBySaleId: {},
+  purchasesById: {},
+  suppliersById: {},
   usersById: {},
   cashSettings: defaultCashSettings,
   loadedTenantId: null,
@@ -99,6 +107,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
       recentGeneralCashMovements: [],
       customersById: {},
       invoicesBySaleId: {},
+      purchasesById: {},
+      suppliersById: {},
       paymentMethods: [],
       paymentMethodsByCode: {},
       bankAccounts: [],
@@ -207,12 +217,40 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           new Set(recentCurrentAccountMovements.map((m) => m.customer_id).filter(Boolean))
         ) as string[];
 
-        const [allSales, allSalePayments, allInvoices, relevantCustomers] = await Promise.all([
+        // Identificar compras referenciadas en movimientos de caja, bancos o caja general
+        const referencedPurchaseIds = Array.from(
+          new Set([
+            ...allMovements
+              .filter(
+                (m) =>
+                  m.reference_id &&
+                  (m.reference_type === "purchase" ||
+                    m.reference_type === "purchase_payment" ||
+                    m.reference_type === "supplier_payment" ||
+                    m.reference_type === "purchase_refund")
+              )
+              .map((m) => m.reference_id as string),
+            ...recentBankMovements
+              .filter((m) => m.origin_type === "supplier_payment" && m.reference_id)
+              .map((m) => m.reference_id as string),
+            ...recentGeneralCashMovements
+              .filter((m) => m.origin_type === "supplier_payment" && m.reference_id)
+              .map((m) => m.reference_id as string),
+          ])
+        );
+
+        const [allSales, allSalePayments, allInvoices, relevantCustomers, referencedPurchases, allSuppliers] = await Promise.all([
           saleIds.length ? salesService.getByIds(tenantId, saleIds).catch(() => []) : [],
           saleIds.length ? salesService.getPaymentsBySaleIds(tenantId, saleIds).catch(() => []) : [],
           saleIds.length ? invoicesService.getBySaleIds(tenantId, saleIds).catch(() => []) : [],
           referencedCustomerIds.length
             ? customersService.getByIds(tenantId, referencedCustomerIds).catch(() => [])
+            : [],
+          referencedPurchaseIds.length
+            ? purchasesService.getByIds(tenantId, referencedPurchaseIds).catch(() => [])
+            : [],
+          referencedPurchaseIds.length
+            ? suppliersService.getAllByTenant(tenantId).catch(() => [])
             : [],
         ]);
 
@@ -236,6 +274,16 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
 
         const salesMap = allSales.reduce<Record<string, Sale>>((acc, sale) => {
           acc[sale.id] = sale;
+          return acc;
+        }, {});
+
+        const purchasesMap = referencedPurchases.reduce<Record<string, Purchase>>((acc, p) => {
+          acc[p.id] = p;
+          return acc;
+        }, {});
+
+        const suppliersMap = allSuppliers.reduce<Record<string, Supplier>>((acc, s) => {
+          acc[s.id] = s;
           return acc;
         }, {});
 
@@ -271,6 +319,8 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           salePayments: allSalePayments,
           salesById: salesMap,
           invoicesBySaleId: invoicesMap,
+          purchasesById: purchasesMap,
+          suppliersById: suppliersMap,
           usersById: usersMap,
           cashSettings: tenantSettings.caja ?? defaultCashSettings,
           loadedTenantId: tenantId,
