@@ -90,6 +90,7 @@ export const RecipeFormModal = ({
           ingredient_product_id: i.ingredient_product_id,
           quantity_per_batch: i.quantity_per_batch,
           input_unit: i.input_unit,
+          unit_content: i.unit_content ?? null,
         }))
       );
     } else {
@@ -153,7 +154,7 @@ export const RecipeFormModal = ({
 
   const updateItem = (
     ingId: string,
-    patch: Partial<Pick<RecipeItemDraft, "quantity_per_batch" | "input_unit">>
+    patch: Partial<Pick<RecipeItemDraft, "quantity_per_batch" | "input_unit" | "unit_content">>
   ) => {
     setItems((prev) =>
       prev.map((i) => (i.ingredient_product_id === ingId ? { ...i, ...patch } : i))
@@ -198,7 +199,7 @@ export const RecipeFormModal = ({
 
   if (!open) return null;
 
-  const unitLabel = yieldUnit === "kg" ? "kg" : "u.";
+  const unitLabel = yieldUnit === "kg" ? "kg" : yieldUnit === "l" ? "L" : "u.";
   const batchSaleTotal = Number(((Number(targetSalePrice) || 0) * safeYield).toFixed(2));
   const batchProfit = Number((batchSaleTotal - financials.totalCostPerBatch).toFixed(2));
   const filteredCategories = categories.filter((c) =>
@@ -494,6 +495,7 @@ export const RecipeFormModal = ({
                       >
                         <option value="unit">Unidades (u.)</option>
                         <option value="kg">Kilogramos (kg)</option>
+                        <option value="l">Litros (L)</option>
                       </select>
                     </div>
                     <div>
@@ -584,87 +586,136 @@ export const RecipeFormModal = ({
                         const stockQtyBatch = convertInputToStockQuantity(
                           item.quantity_per_batch,
                           item.input_unit,
-                          ing.sale_mode
+                          ing.sale_mode,
+                          item.unit_content
                         );
                         const perUnitQty = Number((item.quantity_per_batch / safeYield).toFixed(3));
                         const lineCost = Number((stockQtyBatch * (Number(ing.cost_price) || 0)).toFixed(2));
                         const perUnitCost = Number((lineCost / safeYield).toFixed(2));
                         const ingBaseUnit = ing.sale_mode === "weight" ? "kg" : "u.";
                         const hasZeroCost = (Number(ing.cost_price) || 0) <= 0;
+                        const needsPackageContent =
+                          ing.sale_mode !== "weight" && item.input_unit !== "unit";
+                        const defaultContent =
+                          item.input_unit === "ml" || item.input_unit === "g" ? 1000 : 1;
 
                         return (
                           <div
                             key={item.ingredient_product_id}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 text-xs"
+                            className="flex flex-col gap-2 p-3 text-xs"
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <p className="font-semibold text-slate-900 dark:text-white truncate">
-                                  {ing.name}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <p className="font-semibold text-slate-900 dark:text-white truncate">
+                                    {ing.name}
+                                  </p>
+                                  {hasZeroCost && (
+                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                      Sin costo ($0)
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                  Base: {currency.format(ing.cost_price)}/{ingBaseUnit} • Por 1 {unitLabel}:{" "}
+                                  <strong className="text-slate-700 dark:text-slate-200">
+                                    {perUnitQty} {item.input_unit === "unit" ? "u." : item.input_unit}
+                                  </strong>{" "}
+                                  ({currency.format(perUnitCost)}) • Tanda:{" "}
+                                  <strong className="text-slate-800 dark:text-slate-200">
+                                    {currency.format(lineCost)}
+                                  </strong>
                                 </p>
-                                {hasZeroCost && (
-                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                                    Sin costo ($0)
-                                  </span>
-                                )}
                               </div>
-                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                                Base: {currency.format(ing.cost_price)}/{ingBaseUnit} • Por 1 {unitLabel}:{" "}
-                                <strong className="text-slate-700 dark:text-slate-200">
-                                  {perUnitQty} {item.input_unit === "unit" ? "u." : item.input_unit}
-                                </strong>{" "}
-                                ({currency.format(perUnitCost)}) • Tanda:{" "}
-                                <strong className="text-slate-800 dark:text-slate-200">
-                                  {currency.format(lineCost)}
-                                </strong>
-                              </p>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0.0001"
+                                  value={item.quantity_per_batch}
+                                  onChange={(e) =>
+                                    updateItem(item.ingredient_product_id, {
+                                      quantity_per_batch: parseFloat(e.target.value) || 0,
+                                    })
+                                  }
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-right font-mono font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                />
+                                <select
+                                  value={item.input_unit}
+                                  onChange={(e) => {
+                                    const nextUnit = e.target.value as RecipeInputUnit;
+                                    updateItem(item.ingredient_product_id, {
+                                      input_unit: nextUnit,
+                                      unit_content:
+                                        nextUnit === "unit"
+                                          ? null
+                                          : item.unit_content ??
+                                            (nextUnit === "ml" || nextUnit === "g" ? 1000 : 1),
+                                    });
+                                  }}
+                                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                >
+                                  {ing.sale_mode === "weight" ? (
+                                    <>
+                                      <option value="g">g</option>
+                                      <option value="kg">kg</option>
+                                      <option value="ml">ml</option>
+                                      <option value="l">L</option>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <option value="unit">u.</option>
+                                      <option value="ml">ml</option>
+                                      <option value="l">L</option>
+                                      <option value="g">g</option>
+                                      <option value="kg">kg</option>
+                                    </>
+                                  )}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => removeItem(item.ingredient_product_id)}
+                                  className="!rounded-full p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400 transition cursor-pointer"
+                                  title="Quitar insumo"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <input
-                                type="number"
-                                step="any"
-                                min="0.0001"
-                                value={item.quantity_per_batch}
-                                onChange={(e) =>
-                                  updateItem(item.ingredient_product_id, {
-                                    quantity_per_batch: parseFloat(e.target.value) || 0,
-                                  })
-                                }
-                                autoComplete="off"
-                                data-lpignore="true"
-                                className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-right font-mono font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                              />
-                              <select
-                                value={item.input_unit}
-                                onChange={(e) =>
-                                  updateItem(item.ingredient_product_id, {
-                                    input_unit: e.target.value as RecipeInputUnit,
-                                  })
-                                }
-                                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                              >
-                                {ing.sale_mode === "weight" ? (
-                                  <>
-                                    <option value="g">g</option>
-                                    <option value="kg">kg</option>
-                                  </>
-                                ) : (
-                                  <>
-                                    <option value="unit">u.</option>
-                                    <option value="g">g</option>
-                                  </>
-                                )}
-                              </select>
-                              <button
-                                type="button"
-                                onClick={() => removeItem(item.ingredient_product_id)}
-                                className="!rounded-full p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400 transition cursor-pointer"
-                                title="Quitar insumo"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
+                            {needsPackageContent && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-blue-50/70 px-2.5 py-1.5 text-[11px] border border-blue-200/80 dark:bg-blue-950/30 dark:border-blue-800/60">
+                                <span className="text-blue-800 dark:text-blue-200 font-medium">
+                                  1 unidad/envase de este producto trae:
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0.001"
+                                    value={item.unit_content ?? defaultContent}
+                                    onChange={(e) =>
+                                      updateItem(item.ingredient_product_id, {
+                                        unit_content: parseFloat(e.target.value) || defaultContent,
+                                      })
+                                    }
+                                    placeholder={String(defaultContent)}
+                                    autoComplete="off"
+                                    data-lpignore="true"
+                                    className="w-20 rounded-md border border-blue-300 bg-white px-2 py-0.5 text-right font-mono font-bold text-slate-900 dark:border-blue-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                  <span className="font-mono font-bold text-blue-700 dark:text-blue-300">
+                                    {item.input_unit === "l" ? "L" : item.input_unit}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                                    (descuenta {stockQtyBatch} u./tanda)
+                                  </span>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })

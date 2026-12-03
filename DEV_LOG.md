@@ -18,6 +18,83 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-02] - Carga Rápida de Gramos en 2 Pasos para Pesables desde Buscador POS
+* **Zona:** `src/modules/pos/components/PosSmartView.tsx`
+* **Objetivo:** Permitir cargar el peso exacto en gramos con el teclado antes de agregar un producto pesable al carrito del POS (1er `Enter` habilita y enfoca el campo de gramos; 2do `Enter` agrega al carrito con el peso ingresado).
+* **Cambios:**
+  * Se agregó estado `pendingWeightProductId` y `pendingGramsInput` con `pendingGramsInputRef`.
+  * Al presionar `Enter` (o hacer clic) sobre un resultado `sale_mode === "weight"`, se abre un input inline de gramos resaltado en ámbar con vista previa del importe calculado (`g * precio/kg`).
+  * Al presionar el segundo `Enter` (o `OK ↵`), convierte a kg (`gramsToKg`), agrega el producto al carrito y devuelve el foco al buscador para continuar cargando ítems. Con `Esc` cancela el ingreso de gramos sin perder la búsqueda.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-02] - Imprimir Lista Personalizada (PDF) en Módulo de Productos
+* **Zona:** `src/modules/productos/components/CustomProductPrintModal.tsx`, `src/modules/productos/components/ProductFilters.tsx`, `src/modules/productos/pages/ProductsPage.tsx`
+* **Objetivo:** Agregar la opción **"Imprimir lista personalizada"** en el menú de 3 puntitos del catálogo de Productos para generar listados A4/PDF a medida.
+* **Cambios:**
+  * Filtrado por búsqueda, autocompletado bajo demanda de **Categoría** y **Subcategoría** (solo muestra coincidencias al escribir), modalidad (`Todos`, `Unidad`, `Pesable`) y filtro **Con código de producto**, con selección individual o masiva (`Agregar filtrados`).
+  * Selección libre de columnas (`Nombre`, `Código de barra`, `Código de producto`, `Precio costo`, `Precio venta`, `Categoría`, `Subcategoría`, `Stock actual`).
+  * Ordenamiento configurable (alfabético A-Z / Z-A, por código de producto numérico, código de barras, categoría o precio) e impresión limpia A4 vía iframe oculto.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-02] - Stock: Exportación PDF y Modal "Ver Faltantes" con Edición Rápida y Desactivación de Seguimiento
+* **Zona:** `src/modules/stock/` (`StockPage.tsx`, `StockTrackingTable.tsx`, `MissingStockModal.tsx`, `useStockModule.ts`, `stock-pdf.ts`)
+* **Objetivo:** Agregar exportación en PDF en el módulo de Stock / Seguimiento de Stock y un botón superior "Ver faltantes" con modal emergente para gestionar faltantes de forma práctica.
+* **Cambios:**
+  * Se creó `stock-pdf.ts` (`exportStockReportPdf`) para generar reportes A4 limpios listos para imprimir o guardar como PDF.
+  * Se agregaron las opciones `Exportar listado completo (PDF)` y `Solo: Stock bajo (PDF)` en el menú desplegable **Exportar** de `StockTrackingTable.tsx`.
+  * Se agregó el botón píldora **Ver faltantes** (con contador de alertas) en la cabecera de `StockPage.tsx` y se creó `MissingStockModal.tsx`.
+  * Dentro del modal de faltantes se listan los productos en `Stock bajo / Críticos` y `Stock ≤ 0 sin mínimo`, con exportación PDF directa, sub-modal emergente **Editar stock** (fijar stock exacto o sumar ingreso registrando movimiento) y botón **Quitar seguimiento** (`disableStockTracking` en `useStockModule.ts`).
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-02] - Compras: Costo Anterior Real, Impuestos en 2da Confirmación y Confirmación Directa con Permiso de Márgenes
+* **Zona:** `src/modules/compras/hooks/usePurchasesModule.ts`, `src/modules/compras/components/PurchasePricingReviewPanel.tsx`
+* **Objetivo:** Garantizar que el aprobador vea la variación real de costo e impuestos completos de la factura, y evitar la doble confirmación cuando quien carga la factura ya tiene permiso total sobre márgenes y precios de venta (`compras_margen`).
+* **Cambios:**
+  * En `usePurchasesModule.ts`, si el usuario posee `compras_margen` (`write`), sus propias facturas se confirman directamente (`status: "confirmed"`), reservando `pending_pricing` para facturas cargadas por terceros sin permiso de márgenes.
+  * Al crear o guardar progreso en una compra `pending_pricing`, ya no se sobrescribe `product.cost_price` antes de la aprobación final, permitiendo que `PurchaseCostDiffBadge` muestre al aprobador si el costo subió o bajó respecto al catálogo anterior.
+  * En `PurchasePricingReviewPanel.tsx` se parsean y muestran `IVA`, `Percepción IIBB` e `Impuesto agregado` tanto en la tarjeta superior de auditoría como en el footer, incluyéndolos correctamente en `calculatedTotal` al guardar o confirmar.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-02] - Optimización Multi-Producto, Sincronización Optimista en Segundo Plano y Alineación de Tabs en Producción
+* **Zona:** `src/modules/produccion/components/TransferProductionStockModal.tsx`, `src/modules/produccion/hooks/useProductionModule.ts`, `src/modules/produccion/pages/ProduccionPage.tsx`, `src/services/production.service.ts`
+* **Objetivo:**
+  1. Permitir seleccionar múltiples insumos a la vez en el modal de **Apartar / Mover Stock de Producción** con cantidades individuales y navegación por teclado (`↑`/`↓` + `Enter`).
+  2. Optimizar el guardado con actualización optimista instantánea (`0ms`) + batch inserts (`createMany`) en segundo plano para que el usuario pueda seguir operando sin bloqueos.
+  3. Fijar la posición derecha de las pestañas (`Recetas`, `Stock Prod.`, `Historial`, `Estadísticas`) al entrar en **Estadísticas**.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-02] - Reorganización de Acciones por Sección en Ficha de Empleados
+* **Zona:** `src/modules/empleados/components/EmployeeDetailView.tsx`
+* **Objetivo:** Eliminar la barra superior de "Operaciones Rápidas del Empleado" para reducir la sobrecarga visual y ubicar cada botón de acción dentro de su sección correspondiente.
+* **Cambios:**
+  * Se eliminó el panel superior de 6 botones rápidos en `EmployeeDetailView.tsx`, dejando una cabecera limpia con los datos del empleado, *Ver Legajo* y los 4 KPIs.
+  * **Horarios & Asistencia:** Se incorporó el botón *Fichar Ingreso / Egreso* junto a *Cargar Horario Manual*.
+  * **Cuenta Corriente:** Se habilitaron las acciones internas propias de `EmployeeCurrentAccountPanel` (`hideActions={false}`): *Registrar deuda*, *Retirar Mercadería*, *Registrar pago* y *Ajuste*.
+  * **Sueldos & Adelantos:** Se integraron los botones *Adelanto* y *Pagar Sueldo* en el encabezado de la sección.
+  * Se limpió el estado y modales duplicados en `EmployeeDetailView.tsx` que ahora gestiona directamente `EmployeeCurrentAccountPanel`.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-02] - Seguimiento de Consumo Propio en el Local por Empleado (Separado de Cuenta Corriente)
+* **Zona:** `src/modules/empleados/`, `src/services/employee-internal-consumptions.service.ts`, `src/types/entities/`, `src/lib/database/tables.ts`, `src/services/mock/mock-db.ts`, `docs/sql/042_employee_internal_consumptions.sql`
+* **Objetivo:** Permitir diferenciar y hacer seguimiento por cada empleado entre lo que retira para llevar a su casa (**Cuenta Corriente**, que genera deuda descontable de sueldo) y lo que consume internamente dentro del comercio (**Consumo Propio**, que descuenta stock pero no genera deuda).
+* **Cambios:**
+  * Se creó la entidad `EmployeeInternalConsumption` y el servicio `employeeInternalConsumptionsService` (descuenta stock y registra `stock_movements` sin tocar `employee.current_balance`, con soporte de eliminación y reintegro de stock).
+  * Se adaptó `EmployeeProductConsumptionModal` con `mode="internal_consumption"` para registrar consumos en el local sin aplicar descuento comercial ni sumar deuda.
+  * Se creó `EmployeeInternalConsumptionPanel` con KPIs (consumos/unidades, valorizado a venta, costo real comercio), filtros por período (`Hoy`, `Este mes`, `Últimos 30 días`, `Todo`), ranking rápido de productos más consumidos, tabla desktop y tarjetas móviles (`mobile-data-cards`).
+  * Se integró la pestaña **Consumo Propio** dentro de la ficha de cada empleado en `EmployeeDetailView.tsx`.
+  * Se generó la migración SQL `docs/sql/042_employee_internal_consumptions.sql` con políticas RLS multi-tenant.
+* **Próximos pasos:** Ejecutar `docs/sql/042_employee_internal_consumptions.sql` en el SQL Editor de Supabase.
+
+### [2026-12-02] - Módulo Producción: Stock Interno de Producción, Fallback a Stock General, Unidades Líquidas (ml/L) y Estadísticas
+* **Zona:** `src/modules/produccion/`, `src/services/production.service.ts`, `docs/sql/042_production_inventory_and_ml.sql`, `src/lib/database/tables.ts`, `src/services/mock/mock-db.ts`, `src/types/`, `src/components/layout/Sidebar.tsx`, `src/modules/usuarios/constants/module-groups.ts`
+* **Objetivo:**
+  1. Renombrar el módulo **"Producción y Recetas"** a **"Producción"**.
+  2. Incorporar **Stock Interno de Producción** (`production_stock` y `production_stock_movements`) para apartar mercadería desde el Stock General de Ventas hacia Producción (o devolver excedentes) sin modificar módulos externos.
+  3. Al producir, descontar primero del Stock de Producción y, en caso de faltante, consultar explícitamente al operador si desea tomar la diferencia del Stock General de Ventas.
+  4. Agregar soporte de unidades líquidas (`ml`, `L`) y campo `unit_content` (contenido por envase, ej. botella de 900 ml) en `recipe_items` para cálculo exacto de costos y descuentos de stock.
+  5. Sumar pestaña **Estadísticas** dentro de Producción con gasto en insumos, ganancia estimada por período, ranking por receta y consumo por materia prima.
+* **Próximos pasos:** Ejecutar `docs/sql/042_production_inventory_and_ml.sql` en Supabase antes de usar en producción remota. Verificado con `npm run build`.
+
 ### [2026-11-27] - Atajos de Teclado F2 y Esc en Buscador de Productos (Inventario)
 * **Zona:** `src/modules/productos/components/ProductFilters.tsx`
 * **Objetivo:** Agilizar la búsqueda en el catálogo de Productos permitiendo enfocar el buscador desde cualquier punto de la pantalla con `F2` y limpiar el texto escrito con `Esc`.
@@ -346,6 +423,28 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
     * **Chip de Filtro Activo:** Cuando el filtro está activo, se muestra el chip correspondiente con botón de remoción rápida.
     * **Contador de Filtros:** Se actualizó `activeAdvancedFiltersCount` para contabilizar la modalidad seleccionada.
 * **Próximos pasos:** Ninguno pendiente; verificado con `npm run build` sin errores de compilación ni tipos.
+
+### [2026-12-02] - Modal Completo y Exclusión en Top Productos Vendidos + Fix Barras en Estadísticas
+* **Zona:** `src/modules/dashboard/pages/DashboardPage.tsx`, `src/modules/dashboard/hooks/useDashboardAnalytics.ts`, `src/modules/dashboard/components/TopProductsModal.tsx`
+* **Objetivo:**
+  1. Corregir las barras invisibles (0px) en `Ventas últimos 7 días` y `Compras por período (últimos 6 meses)` provocadas por falta de `h-full` en las columnas flex.
+  2. Permitir ver la lista completa de productos más vendidos en un modal emergente (`TopProductsModal`), ordenar por unidades o por `$` facturado, y quitar/restaurar productos excluidos por comercio (`localStorage`).
+* **Cambios:**
+  * **`useDashboardAnalytics.ts`:** Ampliado el rango de `targetSaleIds` de 200 a 1000 ventas del mes y eliminada la truncación `.slice(0, 8)` para entregar el ranking completo.
+  * **`TopProductsModal.tsx`:** Modal con buscador, ordenamiento `Por Unidades` / `Por Total ($)`, botón de exclusión (`EyeOff`), vista de ocultos y restauración.
+  * **`DashboardPage.tsx`:** Reparadas las alturas de las barras en ambos gráficos e integrado el botón `Ver lista` y exclusión rápida en la tarjeta `Top productos vendidos (mes)`.
+* **Próximos pasos:** Verificado con `npm run build`; listo para commit/push.
+
+### [2026-12-02] - Corrección de Etiqueta Mercado Pago en Pagos a Proveedores y Corte de 1.000 Filas en Caja
+* **Zona:** `src/modules/caja/components/CashMovementsTable.tsx`, `src/services/base/tenant-crud.service.ts`
+* **Objetivo:**
+  1. Evitar que los pagos a proveedores de Caja Diaria aparezcan erróneamente etiquetados como `Mercado Pago`.
+  2. Evitar el truncamiento de movimientos de caja en comercios de alto volumen (ej. `la25`) causado por el límite de 1.000 filas de Supabase/PostgREST.
+* **Cambios:**
+  * **`CashMovementsTable.tsx`:** Se reemplazó `notes.includes("mp")` por coincidencia de palabra completa (`/\bmp\b/i.test(notes)`) para que `"compra"` o `"comprobante"` no disparen Mercado Pago, se mapeó `purchase_payment` / `purchase` / `supplier_payment` a `Efectivo` cuando proviene de Caja Diaria sin otro medio explícito, y se soportó la visualización de pagos externos (`[EXTERNO_BANCO:<id>]` y `[EXTERNO_TESORERIA]`) con indicación de que no afectan el arqueo de efectivo.
+  * **`cash.store.ts`, `useCashModule.ts`, `CajaPage.tsx`:** Se integraron los pagos a proveedores realizados desde **Bancos (Transferencia)** y **Caja General** dentro de la vista **Detalle de Caja** (`detailMovements`), permitiendo auditar todas las operaciones del día y filtrarlas por medio/banco sin alterar el cálculo del efectivo esperado del turno.
+  * **`tenant-crud.service.ts`:** En `query(...)`, cuando no se pasa `limit` (o `limit > 1000`), se implementó paginación automática con `.range(from, to)` en bloques de 1.000 filas para garantizar la carga completa de movimientos de turnos activos y recientes.
+* **Próximos pasos:** Verificado con `npm run build`; listo para commit/push.
 
 ### [2026-11-27] - Módulo de Producción y Recetas (Elaboración de Alimentos / Insumos)
 * **Zona:** `src/modules/produccion/`, `src/services/production.service.ts`, `docs/sql/041_production_recipes_schema.sql`, `src/lib/database/tables.ts`, `src/types/`, `src/config/routes.ts`, `src/app/router/module-routes.ts`, `src/components/layout/Sidebar.tsx`, `src/modules/usuarios/constants/module-groups.ts`

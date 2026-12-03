@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
 import { LoadingState } from "@/components/ui/UiStates";
 import { useAuthStore } from "@/features/auth/store/auth.store";
 import { usePermissions } from "@/features/auth/hooks/usePermissions";
 import { useTenant } from "@/features/tenant/hooks/useTenant";
 import { StockAdjustmentModal } from "@/modules/stock/components/StockAdjustmentModal";
+import { MissingStockModal } from "@/modules/stock/components/MissingStockModal";
 import { StockMovementsTable } from "@/modules/stock/components/StockMovementsTable";
 import { StockTrackingTable } from "@/modules/stock/components/StockTrackingTable";
 import { StockSummaryCards } from "@/modules/stock/components/StockSummaryCards";
@@ -70,6 +71,7 @@ export const StockPage = () => {
   const canWriteStock = canWrite("stock");
   const canWriteManualAdjustments = canWrite("stock_ajustes_manuales");
   const [isAdjustmentModalOpen, setIsAdjustmentModalOpen] = useState(false);
+  const [isMissingModalOpen, setIsMissingModalOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StockStatusFilter>("all");
 
   const {
@@ -93,6 +95,7 @@ export const StockPage = () => {
     applyManualAdjustmentsBulk,
     updateStockThreshold,
     updateStockThresholdBulk,
+    disableStockTracking,
   } = useStockModule(tenantId, user?.id ?? null);
 
   const movementViewRows = useMemo(
@@ -162,6 +165,25 @@ export const StockPage = () => {
 
         {/* Acciones superiores con botones píldora */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              clearFeedback();
+              setIsMissingModalOpen(true);
+            }}
+            disabled={isLoading}
+            className="inline-flex items-center gap-2 rounded-2xl border border-amber-300/90 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 shadow-xs hover:bg-amber-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/50 transition-all cursor-pointer"
+            title="Ver listado de productos faltantes, editar stock o quitar seguimiento"
+          >
+            <AlertTriangle size={15} className="text-amber-600 dark:text-amber-400" />
+            <span>Ver faltantes</span>
+            {summary.lowStock > 0 && (
+              <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-black text-white">
+                {summary.lowStock}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -283,6 +305,17 @@ export const StockPage = () => {
         disabled={isSubmitting}
         onClose={() => setIsAdjustmentModalOpen(false)}
         onSubmit={applyManualAdjustmentsBulk}
+      />
+
+      <MissingStockModal
+        open={isMissingModalOpen}
+        products={products}
+        canWriteStock={canWriteStock}
+        canWriteManualAdjustments={canWriteManualAdjustments}
+        isSubmitting={isSubmitting}
+        onClose={() => setIsMissingModalOpen(false)}
+        onAdjustStock={applyManualAdjustmentsBulk}
+        onDisableTracking={disableStockTracking}
       />
     </div>
   );

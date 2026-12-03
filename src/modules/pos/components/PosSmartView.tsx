@@ -219,11 +219,18 @@ export const PosSmartView = ({
   const lastItemRef = useRef<HTMLElement | null>(null);
   const prevItemsLengthRef = useRef(items.length);
 
+  // Estado para carga rápida de gramos en 2 pasos (1er Enter -> escribir gramos, 2do Enter -> agregar al carrito)
+  const [pendingWeightProductId, setPendingWeightProductId] = useState<string | null>(null);
+  const [pendingGramsInput, setPendingGramsInput] = useState<string>("");
+  const pendingGramsInputRef = useRef<HTMLInputElement | null>(null);
+
   // Limpiar buscador al finalizar venta o cambio de señal externa
   useEffect(() => {
     setSearchQuery("");
     setIsSearchOpen(false);
     setSelectedResultIndex(0);
+    setPendingWeightProductId(null);
+    setPendingGramsInput("");
   }, [searchResetToken]);
 
   // Cerrar el menú de búsqueda al hacer clic en cualquier otra parte del sistema
@@ -234,6 +241,8 @@ export const PosSmartView = ({
         !searchContainerRef.current.contains(event.target as Node)
       ) {
         setIsSearchOpen(false);
+        setPendingWeightProductId(null);
+        setPendingGramsInput("");
       }
     };
 
@@ -290,6 +299,8 @@ export const PosSmartView = ({
   // Sincronizar índice seleccionado con los resultados
   useEffect(() => {
     setSelectedResultIndex(0);
+    setPendingWeightProductId(null);
+    setPendingGramsInput("");
   }, [searchResults]);
 
   // Auto-scroll del elemento seleccionado en la lista flotante
@@ -302,12 +313,40 @@ export const PosSmartView = ({
     }
   }, [isSearchOpen, selectedResultIndex]);
 
+  const startWeightEntryForProduct = (product: Product) => {
+    setPendingWeightProductId(product.id);
+    setPendingGramsInput("");
+    setIsSearchOpen(true);
+    window.setTimeout(() => {
+      pendingGramsInputRef.current?.focus();
+      pendingGramsInputRef.current?.select();
+    }, 10);
+  };
+
+  const confirmWeightEntryForProduct = async (product: Product) => {
+    const parsedGrams = Number(pendingGramsInput.trim().replace(",", "."));
+    if (!Number.isFinite(parsedGrams) || parsedGrams <= 0) {
+      pendingGramsInputRef.current?.focus();
+      return;
+    }
+
+    await onAddProduct(product, gramsToKg(parsedGrams));
+    setPendingWeightProductId(null);
+    setPendingGramsInput("");
+    setIsSearchOpen(true);
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 10);
+  };
+
   const handleSearchKeyDown = async (
     event: React.KeyboardEvent<HTMLInputElement>
   ) => {
     if (event.key === "ArrowDown") {
       if (searchResults.length > 0) {
         event.preventDefault();
+        setPendingWeightProductId(null);
+        setPendingGramsInput("");
         setIsSearchOpen(true);
         setSelectedResultIndex((prev) => Math.min(prev + 1, searchResults.length - 1));
       }
@@ -317,6 +356,8 @@ export const PosSmartView = ({
     if (event.key === "ArrowUp") {
       if (searchResults.length > 0) {
         event.preventDefault();
+        setPendingWeightProductId(null);
+        setPendingGramsInput("");
         setIsSearchOpen(true);
         setSelectedResultIndex((prev) => Math.max(prev - 1, 0));
       }
@@ -329,10 +370,19 @@ export const PosSmartView = ({
       const query = searchQuery.trim();
       if (!query) return;
 
-      // Si hay resultados de catálogo, agregar el producto actualmente seleccionado con flechitas
+      // Si hay resultados de catálogo, verificar si es pesable (1er Enter pide gramos, 2do Enter agrega)
       if (searchResults.length > 0) {
         const targetProd = searchResults[selectedResultIndex] || searchResults[0];
         if (targetProd) {
+          if (targetProd.sale_mode === "weight") {
+            if (pendingWeightProductId === targetProd.id) {
+              await confirmWeightEntryForProduct(targetProd);
+            } else {
+              startWeightEntryForProduct(targetProd);
+            }
+            return;
+          }
+
           await onAddProduct(targetProd, 1);
           // Requisito: SIN cerrar el panel de búsqueda para poder agregar con enter tantos productos como quiera
           setIsSearchOpen(true);
@@ -358,6 +408,12 @@ export const PosSmartView = ({
 
     if (event.key === "Escape") {
       event.preventDefault();
+      if (pendingWeightProductId) {
+        setPendingWeightProductId(null);
+        setPendingGramsInput("");
+        searchInputRef.current?.focus();
+        return;
+      }
       // Requisito: Con esc salgo del buscador y devuelvo el foco al escáner
       setSearchQuery("");
       setIsSearchOpen(false);
@@ -369,6 +425,14 @@ export const PosSmartView = ({
   };
 
   const handleSelectSearchResult = async (product: Product) => {
+    if (product.sale_mode === "weight") {
+      if (pendingWeightProductId === product.id) {
+        pendingGramsInputRef.current?.focus();
+      } else {
+        startWeightEntryForProduct(product);
+      }
+      return;
+    }
     await onAddProduct(product, 1);
     // Mantener abierto para poder agregar más unidades si se desea
     setIsSearchOpen(true);
@@ -577,24 +641,89 @@ export const PosSmartView = ({
                     </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs sm:text-sm font-bold text-blue-600 dark:text-sky-400">
-                        {currency.format(prod.price)}
-                        <span className="text-[10px] font-medium text-slate-400 ml-0.5">
-                          / {prod.sale_mode === "weight" ? "kg" : "u."}
-                        </span>
-                      </span>
-                      {isSelected ? (
-                        <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-600 dark:bg-sky-500 text-white shadow-xs">
-                          Enter ↵
-                        </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="rounded-lg bg-blue-50 dark:bg-sky-600/30 text-blue-600 dark:text-sky-300 p-1 hover:bg-blue-100 dark:hover:bg-sky-600/50"
-                        title="Agregar al carrito (Enter)"
-                      >
-                        <Plus size={14} />
-                      </button>
+                      {pendingWeightProductId === prod.id ? (
+                        <div
+                          className="flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {(() => {
+                            const gVal = Number(pendingGramsInput.trim().replace(",", "."));
+                            const previewTotal =
+                              Number.isFinite(gVal) && gVal > 0
+                                ? (prod.price * gVal) / 1000
+                                : 0;
+                            return previewTotal > 0 ? (
+                              <span className="hidden sm:inline text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                                {currency.format(previewTotal)}
+                              </span>
+                            ) : null;
+                          })()}
+                          <div className="relative flex items-center">
+                            <input
+                              ref={pendingGramsInputRef}
+                              type="number"
+                              step="any"
+                              min="1"
+                              value={pendingGramsInput}
+                              onChange={(e) => setPendingGramsInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  void confirmWeightEntryForProduct(prod);
+                                  return;
+                                }
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setPendingWeightProductId(null);
+                                  setPendingGramsInput("");
+                                  searchInputRef.current?.focus();
+                                }
+                              }}
+                              placeholder="Gramos"
+                              autoComplete="off"
+                              className="w-24 h-8 rounded-lg border-2 border-amber-400 dark:border-amber-400 bg-white dark:bg-slate-900 pl-2.5 pr-6 text-right font-mono text-xs sm:text-sm font-bold text-slate-950 dark:text-amber-100 outline-none ring-2 ring-amber-400/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <span className="pointer-events-none absolute right-2 text-[11px] font-bold text-slate-400 dark:text-slate-400">
+                              g
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void confirmWeightEntryForProduct(prod)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-400 hover:bg-amber-500 px-2.5 h-8 text-[11px] font-black text-slate-950 shadow-xs transition cursor-pointer"
+                            title="Confirmar gramos y agregar al carrito (Enter)"
+                          >
+                            <span>OK ↵</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="text-xs sm:text-sm font-bold text-blue-600 dark:text-sky-400">
+                            {currency.format(prod.price)}
+                            <span className="text-[10px] font-medium text-slate-400 ml-0.5">
+                              / {prod.sale_mode === "weight" ? "kg" : "u."}
+                            </span>
+                          </span>
+                          {isSelected ? (
+                            <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-600 dark:bg-sky-500 text-white shadow-xs">
+                              {prod.sale_mode === "weight" ? "Pesar ↵" : "Enter ↵"}
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="rounded-lg bg-blue-50 dark:bg-sky-600/30 text-blue-600 dark:text-sky-300 p-1 hover:bg-blue-100 dark:hover:bg-sky-600/50"
+                            title={
+                              prod.sale_mode === "weight"
+                                ? "Ingresar gramos (Enter)"
+                                : "Agregar al carrito (Enter)"
+                            }
+                          >
+                            <Plus size={14} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );

@@ -360,6 +360,26 @@ export interface EmployeeCurrentAccountMovement extends TenantScopedEntity {
   created_by: string | null;
 }
 
+export interface EmployeeInternalConsumptionItem {
+  product_id: string | null;
+  product_name: string;
+  quantity: number;
+  unit?: string;
+  unit_price: number;
+  unit_cost: number;
+  line_sale_total: number;
+  line_cost_total: number;
+}
+
+export interface EmployeeInternalConsumption extends TenantScopedEntity {
+  employee_id: string;
+  items: EmployeeInternalConsumptionItem[];
+  total_sale_value: number;
+  total_cost_value: number;
+  notes: string | null;
+  created_by: string | null;
+}
+
 export interface EmployeeSalaryPayment extends TenantScopedEntity {
   employee_id: string;
   period: string;
@@ -864,10 +884,16 @@ export interface CashMovement extends TenantScopedEntity {
   created_by?: string | null;
 }
 
-export type RecipeInputUnit = "unit" | "kg" | "g";
-export type RecipeYieldUnit = "unit" | "kg";
+export type RecipeInputUnit = "unit" | "kg" | "g" | "l" | "ml";
+export type RecipeYieldUnit = "unit" | "kg" | "l";
 export type ProductionInputMode = "units" | "batches";
 export type ProductionOrderStatus = "completed" | "cancelled";
+export type ProductionStockMovementType =
+  | "transfer_in"
+  | "transfer_out"
+  | "consume"
+  | "reversal"
+  | "adjustment";
 
 export interface Recipe extends TenantScopedEntity {
   product_id: string;
@@ -884,6 +910,21 @@ export interface RecipeItem extends TenantScopedEntity {
   ingredient_product_id: string;
   quantity_per_batch: number;
   input_unit: RecipeInputUnit;
+  unit_content?: number | null;
+}
+
+export interface ProductionStockItem extends TenantScopedEntity {
+  product_id: string;
+  quantity: number;
+}
+
+export interface ProductionStockMovement extends TenantScopedEntity {
+  product_id: string;
+  movement_type: ProductionStockMovementType;
+  quantity: number;
+  reference_id?: string | null;
+  notes: string | null;
+  created_by?: string | null;
 }
 
 export interface ProductionIngredientSnapshot {
@@ -892,6 +933,8 @@ export interface ProductionIngredientSnapshot {
   input_unit: RecipeInputUnit;
   quantity_used: number;
   stock_deducted: number;
+  from_production_stock?: number;
+  from_general_stock?: number;
   unit_cost: number;
   total_cost: number;
 }

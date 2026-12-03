@@ -13,6 +13,8 @@ export type {
   EmployeeCurrentAccountMovement,
   EmployeeCurrentAccountMovementType,
   EmployeeCurrentAccountCategory,
+  EmployeeInternalConsumption,
+  EmployeeInternalConsumptionItem,
   EmployeeSalaryPayment,
   PaymentMethod,
   PaymentMethodType,
@@ -103,4 +105,7 @@ export type {
   ProductionOrderStatus,
   ProductionIngredientSnapshot,
   ProductionOrder,
+  ProductionStockItem,
+  ProductionStockMovement,
+  ProductionStockMovementType,
 } from "@/types/entities/mvp.entities";

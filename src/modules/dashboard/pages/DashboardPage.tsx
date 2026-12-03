@@ -1,6 +1,8 @@
-import { RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { EyeOff, ListFilter, RefreshCw } from "lucide-react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/UiStates";
 import { useTenant } from "@/features/tenant/hooks/useTenant";
+import { TopProductsModal } from "@/modules/dashboard/components/TopProductsModal";
 import { useDashboardAnalytics } from "@/modules/dashboard/hooks/useDashboardAnalytics";
 import { cn } from "@/utils/cn";
 
@@ -27,6 +29,49 @@ const formatCompact = (value: number) => {
 export const DashboardPage = () => {
   const { tenantId } = useTenant();
   const { isLoading, error, data, reload } = useDashboardAnalytics(tenantId);
+  const [isTopProductsModalOpen, setIsTopProductsModalOpen] = useState(false);
+
+  const storageKey = tenantId ? `pos_dashboard_excluded_top_products_${tenantId}` : null;
+  const [excludedProductIds, setExcludedProductIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!storageKey) {
+      setExcludedProductIds([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setExcludedProductIds(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setExcludedProductIds([]);
+    }
+  }, [storageKey]);
+
+  const updateExcluded = (next: string[]) => {
+    setExcludedProductIds(next);
+    if (storageKey) {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleExcludeTopProduct = (productId: string) => {
+    if (excludedProductIds.includes(productId)) return;
+    updateExcluded([...excludedProductIds, productId]);
+  };
+
+  const handleRestoreTopProduct = (productId: string) => {
+    updateExcluded(excludedProductIds.filter((id) => id !== productId));
+  };
+
+  const visibleTopProducts = useMemo(() => {
+    const excludedSet = new Set(excludedProductIds);
+    return data.topProducts.filter((p) => !excludedSet.has(p.product_id)).slice(0, 8);
+  }, [data.topProducts, excludedProductIds]);
 
   return (
     <div className="ui-page operational-page dashboard-page space-y-4 w-full min-w-0 max-w-full">
@@ -201,15 +246,21 @@ export const DashboardPage = () => {
                   const height = Math.max(8, (point.value / max) * 100);
 
                   return (
-                    <div key={point.label} className="flex flex-1 flex-col items-center gap-2">
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    <div
+                      key={point.label}
+                      className="flex flex-1 h-full flex-col items-center justify-end gap-1.5"
+                      title={`${point.label}: ${currency.format(point.value)}`}
+                    >
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
                         {formatCompact(point.value)}
                       </span>
-                      <div
-                        className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 transition-all shadow-xs"
-                        style={{ height: `${height}%` }}
-                      />
-                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 font-semibold">
+                      <div className="flex-1 w-full flex items-end min-h-0">
+                        <div
+                          className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 transition-all shadow-xs"
+                          style={{ height: `${height}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 font-semibold shrink-0">
                         {point.label}
                       </span>
                     </div>
@@ -285,16 +336,26 @@ export const DashboardPage = () => {
 
           {/* Top productos vendidos */}
           <article className="rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            <header className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+            <header className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Top productos vendidos (mes)
               </h2>
+              {data.topProducts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsTopProductsModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
+                >
+                  <ListFilter size={12} />
+                  Ver lista ({data.topProducts.length})
+                </button>
+              )}
             </header>
-            {!data.topProducts.length ? (
-              <EmptyState message="Sin productos vendidos en el mes." />
+            {!visibleTopProducts.length ? (
+              <EmptyState message="Sin productos vendidos visibles en el mes." />
             ) : (
               <div className="space-y-2.5">
-                {data.topProducts.map((row, index) => (
+                {visibleTopProducts.map((row, index) => (
                   <div
                     key={`${row.product_id}-${index}`}
                     className="flex items-center justify-between gap-3 rounded-xl sm:rounded-2xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 dark:border-slate-700/80 dark:bg-slate-800/40"
@@ -307,9 +368,19 @@ export const DashboardPage = () => {
                         Total vendido: <span className="font-mono font-medium">{currency.format(row.total)}</span>
                       </p>
                     </div>
-                    <span className="shrink-0 inline-flex items-center rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 border border-blue-200/70 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/80 font-mono">
-                      {number.format(row.quantity)} un.
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 border border-blue-200/70 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/80 font-mono">
+                        {number.format(row.quantity)} un.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleExcludeTopProduct(row.product_id)}
+                        className="!rounded-full h-7 w-7 inline-flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 transition cursor-pointer"
+                        title="Quitar de los más vendidos"
+                      >
+                        <EyeOff size={13} />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -370,15 +441,21 @@ export const DashboardPage = () => {
                   const height = Math.max(8, (point.value / max) * 100);
 
                   return (
-                    <div key={point.label} className="flex flex-1 flex-col items-center gap-2">
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    <div
+                      key={point.label}
+                      className="flex flex-1 h-full flex-col items-center justify-end gap-1.5"
+                      title={`${point.label}: ${currency.format(point.value)}`}
+                    >
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
                         {formatCompact(point.value)}
                       </span>
-                      <div
-                        className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/90 dark:hover:bg-amber-400 transition-all shadow-xs"
-                        style={{ height: `${height}%` }}
-                      />
-                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 font-semibold">
+                      <div className="flex-1 w-full flex items-end min-h-0">
+                        <div
+                          className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/90 dark:hover:bg-amber-400 transition-all shadow-xs"
+                          style={{ height: `${height}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 font-semibold shrink-0">
                         {point.label}
                       </span>
                     </div>
@@ -389,6 +466,16 @@ export const DashboardPage = () => {
           </article>
         </div>
       ) : null}
+
+      <TopProductsModal
+        open={isTopProductsModalOpen}
+        products={data.topProducts}
+        excludedIds={excludedProductIds}
+        onExclude={handleExcludeTopProduct}
+        onRestore={handleRestoreTopProduct}
+        onRestoreAll={() => updateExcluded([])}
+        onClose={() => setIsTopProductsModalOpen(false)}
+      />
     </div>
   );
 };

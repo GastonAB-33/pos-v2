@@ -9,18 +9,30 @@ import { useBarcodeScanner } from "@/modules/pos/hooks/useBarcodeScanner";
 import { PosQuickProductModal } from "@/modules/pos/components/PosQuickProductModal";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import type { PosQuickProductInput } from "@/modules/pos/hooks/usePosSale";
-import type { BarcodeScaleSettings, Employee, Product } from "@/types/entities";
-import { Search, ShoppingBag, Plus, Minus, Trash2, Barcode, Tag, X } from "lucide-react";
+import type {
+  BarcodeScaleSettings,
+  Employee,
+  EmployeeInternalConsumptionItem,
+  Product,
+} from "@/types/entities";
+import { Search, ShoppingBag, Coffee, Plus, Minus, Trash2, Barcode, Tag, X } from "lucide-react";
 
 interface EmployeeProductConsumptionModalProps {
   open: boolean;
   tenantId: string;
   employee: Employee;
+  mode?: "current_account" | "internal_consumption";
   onClose: () => void;
-  onSubmit: (values: {
+  onSubmit?: (values: {
     amount: number;
     notes: string;
     category: "product_purchase";
+  }) => Promise<boolean>;
+  onSubmitInternalConsumption?: (values: {
+    items: EmployeeInternalConsumptionItem[];
+    totalSaleValue: number;
+    totalCostValue: number;
+    notes: string | null;
   }) => Promise<boolean>;
 }
 
@@ -56,9 +68,12 @@ export const EmployeeProductConsumptionModal = ({
   open,
   tenantId,
   employee,
+  mode = "current_account",
   onClose,
   onSubmit,
+  onSubmitInternalConsumption,
 }: EmployeeProductConsumptionModalProps) => {
+  const isInternalMode = mode === "internal_consumption";
   useBodyScrollLock(open);
   const toast = useToast();
 
@@ -491,6 +506,14 @@ export const EmployeeProductConsumptionModal = ({
     return cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   }, [cart]);
 
+  const totalCostValue = useMemo(() => {
+    return Number(
+      cart
+        .reduce((sum, item) => sum + (item.product.cost_price ?? 0) * item.quantity, 0)
+        .toFixed(2)
+    );
+  }, [cart]);
+
   const eligibleSubtotal = useMemo(() => {
     return cart
       .filter((item) => item.applyDiscount)
@@ -611,7 +634,50 @@ export const EmployeeProductConsumptionModal = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) {
-      toast.error("Agregá al menos un producto retirado por el empleado");
+      toast.error(
+        isInternalMode
+          ? "Agregá al menos un producto consumido en el local"
+          : "Agregá al menos un producto retirado por el empleado"
+      );
+      return;
+    }
+
+    if (isInternalMode) {
+      if (!onSubmitInternalConsumption) return;
+      const internalItems: EmployeeInternalConsumptionItem[] = cart.map((item) => {
+        const unitPrice = Number((item.product.price ?? 0).toFixed(2));
+        const unitCost = Number((item.product.cost_price ?? 0).toFixed(2));
+        return {
+          product_id: item.product.id,
+          product_name: item.product.name,
+          quantity: item.quantity,
+          unit: item.product.sale_mode === "weight" ? "kg" : "u",
+          unit_price: unitPrice,
+          unit_cost: unitCost,
+          line_sale_total: Number((unitPrice * item.quantity).toFixed(2)),
+          line_cost_total: Number((unitCost * item.quantity).toFixed(2)),
+        };
+      });
+
+      setIsSubmitting(true);
+      try {
+        const success = await onSubmitInternalConsumption({
+          items: internalItems,
+          totalSaleValue: Number(subtotalGross.toFixed(2)),
+          totalCostValue,
+          notes: customNotes.trim() || null,
+        });
+        if (success) {
+          toast.success(
+            `Consumo propio en el local registrado para ${employee.full_name} (no genera deuda en cuenta corriente).`
+          );
+          setCart([]);
+          setCustomNotes("");
+          onClose();
+        }
+      } finally {
+        setIsSubmitting(false);
+      }
       return;
     }
 
@@ -647,6 +713,7 @@ export const EmployeeProductConsumptionModal = ({
 
     setIsSubmitting(true);
     try {
+      if (!onSubmit) return;
       const success = await onSubmit({
         amount: totalAmount,
         notes,
@@ -689,15 +756,38 @@ export const EmployeeProductConsumptionModal = ({
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 dark:bg-slate-900 shrink-0">
           <div className="min-w-0 pr-2">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-indigo-100 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 shrink-0">
-                <ShoppingBag size={18} />
+              <div
+                className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border shrink-0 ${
+                  isInternalMode
+                    ? "bg-teal-100 dark:bg-teal-950 border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300"
+                    : "bg-indigo-100 dark:bg-indigo-950 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
+                }`}
+              >
+                {isInternalMode ? <Coffee size={18} /> : <ShoppingBag size={18} />}
               </div>
-              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
-                Registrar Retiro de Productos
-              </h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                  {isInternalMode
+                    ? "Registrar Consumo Propio (Local)"
+                    : "Registrar Retiro de Productos"}
+                </h3>
+                {isInternalMode && (
+                  <span className="rounded-full bg-teal-100 dark:bg-teal-950/80 border border-teal-300 dark:border-teal-800 px-2 py-0.5 text-[10px] font-bold text-teal-800 dark:text-teal-300">
+                    Sin cargo al sueldo
+                  </span>
+                )}
+              </div>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
-              Empleado: <strong className="text-slate-700 dark:text-slate-200">{employee.full_name}</strong> • Saldo adeudado: <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{currency.format(employee.current_balance ?? 0)}</span>
+              {isInternalMode ? (
+                <>
+                  Empleado: <strong className="text-slate-700 dark:text-slate-200">{employee.full_name}</strong> • Descuenta stock sin generar deuda en cuenta corriente
+                </>
+              ) : (
+                <>
+                  Empleado: <strong className="text-slate-700 dark:text-slate-200">{employee.full_name}</strong> • Saldo adeudado: <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{currency.format(employee.current_balance ?? 0)}</span>
+                </>
+              )}
             </p>
           </div>
           <ModalCloseButton label="Cerrar modal" onClick={onClose} disabled={isSubmitting} />
@@ -968,14 +1058,33 @@ export const EmployeeProductConsumptionModal = ({
               <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 p-4 space-y-3.5 shadow-xs">
                 <div className="border-b border-slate-200 dark:border-slate-800 pb-2 flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                    Detalle del Importe
+                    {isInternalMode ? "Resumen de Consumo" : "Detalle del Importe"}
                   </h4>
                   <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    Cta. Cte. Empleados
+                    {isInternalMode ? "Consumo Interno (Local)" : "Cta. Cte. Empleados"}
                   </span>
                 </div>
 
                 {/* Desglose de Importes */}
+                {isInternalMode ? (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                      <span>Valorizado a precio venta:</span>
+                      <span className="font-semibold font-mono text-slate-900 dark:text-slate-200">
+                        {currency.format(subtotalGross)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                      <span>Costo real para el comercio:</span>
+                      <span className="font-bold font-mono text-teal-700 dark:text-teal-300">
+                        {currency.format(totalCostValue)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 rounded-xl p-2.5">
+                      Este consumo solo descuenta stock y registra el seguimiento interno. <strong>No suma deuda</strong> al empleado ni se descuenta de su sueldo.
+                    </p>
+                  </div>
+                ) : (
                 <div className="space-y-2 text-xs">
                   <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                     <span>Subtotal productos:</span>
@@ -1010,6 +1119,7 @@ export const EmployeeProductConsumptionModal = ({
                     <span className="font-bold font-mono">-{currency.format(discountAmount)}</span>
                   </div>
                 </div>
+                )}
 
                 {/* Campo de Notas */}
                 <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/70">
@@ -1038,14 +1148,22 @@ export const EmployeeProductConsumptionModal = ({
             <div className="flex items-center justify-between w-full sm:w-auto sm:justify-start gap-4">
               <div>
                 <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Total a Cargar:
+                  {isInternalMode ? "Valorizado (Venta):" : "Total a Cargar:"}
                 </span>
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 hidden sm:block">
-                  Cta. corriente ({cart.length} {cart.length === 1 ? "ítem" : "ítems"})
+                  {isInternalMode
+                    ? `Consumo en local (${cart.length} ${cart.length === 1 ? "ítem" : "ítems"})`
+                    : `Cta. corriente (${cart.length} ${cart.length === 1 ? "ítem" : "ítems"})`}
                 </p>
               </div>
-              <span className="text-xl sm:text-2xl font-black font-mono text-indigo-600 dark:text-indigo-400">
-                {currency.format(totalAmount)}
+              <span
+                className={`text-xl sm:text-2xl font-black font-mono ${
+                  isInternalMode
+                    ? "text-teal-600 dark:text-teal-400"
+                    : "text-indigo-600 dark:text-indigo-400"
+                }`}
+              >
+                {currency.format(isInternalMode ? subtotalGross : totalAmount)}
               </span>
             </div>
 
@@ -1062,10 +1180,20 @@ export const EmployeeProductConsumptionModal = ({
               <button
                 type="submit"
                 disabled={isSubmitting || cart.length === 0}
-                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition disabled:opacity-50 cursor-pointer active:scale-[0.98]"
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold text-white shadow-xs transition disabled:opacity-50 cursor-pointer active:scale-[0.98] ${
+                  isInternalMode
+                    ? "bg-teal-600 hover:bg-teal-700"
+                    : "bg-indigo-600 hover:bg-indigo-700"
+                }`}
               >
-                <ShoppingBag size={15} />
-                <span>{isSubmitting ? "Registrando..." : "Confirmar Retiro"}</span>
+                {isInternalMode ? <Coffee size={15} /> : <ShoppingBag size={15} />}
+                <span>
+                  {isSubmitting
+                    ? "Registrando..."
+                    : isInternalMode
+                      ? "Confirmar Consumo en Local"
+                      : "Confirmar Retiro"}
+                </span>
               </button>
             </div>
           </div>

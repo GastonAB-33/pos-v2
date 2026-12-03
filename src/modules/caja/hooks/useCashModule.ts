@@ -232,6 +232,8 @@ export const useCashModule = (tenantId: string | null, userId: string | null) =>
     sessions,
     movements,
     currentAccountMovements,
+    recentBankMovements,
+    recentGeneralCashMovements,
     customersById,
     paymentMethods,
     paymentMethodsByCode,
@@ -726,6 +728,64 @@ export const useCashModule = (tenantId: string | null, userId: string | null) =>
       });
     },
     [movements, sessionDateById]
+  );
+
+  // Movimientos externos de pagos a proveedores (Bancos / Caja General) para unificar la auditoría del día
+  // sin alterar los cálculos de arqueo de efectivo de Caja Diaria.
+  const getExternalDailyMovements = useCallback(
+    (date: string | null, session?: CashSession | null): CashMovement[] => {
+      if (!date && !session) return [];
+
+      const inScope = (createdAt: string): boolean => {
+        if (session) {
+          const opened = session.opened_at;
+          const closed = session.closed_at;
+          if (createdAt < opened) return false;
+          if (closed && createdAt > closed) return false;
+          return true;
+        }
+        return formatLocalDateKey(createdAt) === date;
+      };
+
+      const bankItems: CashMovement[] = recentBankMovements
+        .filter((m) => m.origin_type === "supplier_payment" && inScope(m.created_at))
+        .map((m) => ({
+          id: `ext-bank-${m.id}`,
+          tenant_id: m.tenant_id,
+          cash_session_id: session?.id ?? "external-bank",
+          movement_type: "expense",
+          amount: Math.abs(m.amount),
+          currency_code: "ARS",
+          reference_type: "transfer",
+          reference_id: m.reference_id ?? null,
+          notes: `[EXTERNO_BANCO:${m.bank_account_id}] ${m.concept}${
+            m.voucher_number ? ` • Comp. ${m.voucher_number}` : ""
+          }`,
+          created_by: m.created_by ?? null,
+          created_at: m.created_at,
+          updated_at: m.updated_at,
+        }));
+
+      const generalCashItems: CashMovement[] = recentGeneralCashMovements
+        .filter((m) => m.origin_type === "supplier_payment" && inScope(m.created_at))
+        .map((m) => ({
+          id: `ext-gc-${m.id}`,
+          tenant_id: m.tenant_id,
+          cash_session_id: session?.id ?? "external-gc",
+          movement_type: "expense",
+          amount: Math.abs(m.amount),
+          currency_code: "ARS",
+          reference_type: "supplier_payment",
+          reference_id: m.reference_id ?? null,
+          notes: `[EXTERNO_TESORERIA] ${m.concept}`,
+          created_by: m.created_by ?? null,
+          created_at: m.created_at,
+          updated_at: m.updated_at,
+        }));
+
+      return [...bankItems, ...generalCashItems];
+    },
+    [recentBankMovements, recentGeneralCashMovements]
   );
 
   const getSessionBreakdown = useCallback(
@@ -1695,6 +1755,7 @@ export const useCashModule = (tenantId: string | null, userId: string | null) =>
     getCurrentAccountDailySummary,
     getDailyMovements,
     getSessionMovements,
+    getExternalDailyMovements,
     saleNumbersById,
     salesById,
     invoicesBySaleId,

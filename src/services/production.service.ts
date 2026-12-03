@@ -11,14 +11,21 @@ import type {
   ProductionIngredientSnapshot,
   ProductionInputMode,
   ProductionOrder,
+  ProductionStockItem,
+  ProductionStockMovement,
   Recipe,
   RecipeInputUnit,
   RecipeItem,
+  RecipeYieldUnit,
 } from "@/types/entities";
 
 const recipesCrud = new TenantCrudService<Recipe>(dbTables.recipes);
 const recipeItemsCrud = new TenantCrudService<RecipeItem>(dbTables.recipe_items);
 const productionOrdersCrud = new TenantCrudService<ProductionOrder>(dbTables.production_orders);
+const productionStockCrud = new TenantCrudService<ProductionStockItem>(dbTables.production_stock);
+const productionStockMovementsCrud = new TenantCrudService<ProductionStockMovement>(
+  dbTables.production_stock_movements
+);
 
 export type CreateRecipeInput = CreateEntityInput<Recipe>;
 export type UpdateRecipeInput = UpdateEntityInput<Recipe>;
@@ -27,6 +34,7 @@ export interface RecipeItemDraft {
   ingredient_product_id: string;
   quantity_per_batch: number;
   input_unit: RecipeInputUnit;
+  unit_content?: number | null;
 }
 
 export interface SaveRecipePayload {
@@ -34,7 +42,7 @@ export interface SaveRecipePayload {
   product_id: string;
   name: string;
   batch_yield: number;
-  yield_unit: "unit" | "kg";
+  yield_unit: RecipeYieldUnit;
   indirect_cost: number;
   notes?: string | null;
   is_active?: boolean;
@@ -50,6 +58,7 @@ export interface RecipeFinancialSummary {
   salePrice: number;
   unitProfit: number;
   marginPercent: number;
+  maxProducibleFromProduction: number | null;
   maxProducibleUnits: number | null;
   limitingIngredientName: string | null;
 }
@@ -59,9 +68,27 @@ export interface ExecuteProductionPayload {
   items: RecipeItem[];
   finishedProduct: Product;
   productsById: Map<string, Product>;
+  productionStockByProductId: Map<string, ProductionStockItem>;
   inputMode: ProductionInputMode;
   amount: number;
   wasteUnits?: number;
+  allowGeneralStockFallback?: boolean;
+  notes?: string;
+  userId?: string | null;
+}
+
+export interface TransferProductionStockPayload {
+  product: Product;
+  quantity: number;
+  direction: "to_production" | "to_general";
+  notes?: string;
+  userId?: string | null;
+}
+
+export interface TransferProductionStockBatchPayload {
+  items: Array<{ product: Product; quantity: number }>;
+  direction: "to_production" | "to_general";
+  productionStockByProductId: Map<string, ProductionStockItem>;
   notes?: string;
   userId?: string | null;
 }
@@ -71,35 +98,48 @@ const round4 = (n: number): number => Number(n.toFixed(4));
 const round2 = (n: number): number => Number(n.toFixed(2));
 
 /**
- * Convierte la cantidad cargada en la receta (ej. 350 g) a la unidad base
- * en la que se almacena el stock del producto insumo (ej. 0.350 kg).
+ * Convierte la cantidad cargada en la receta (ej. 350 g, 100 ml) a la unidad base
+ * en la que se almacena el stock del producto insumo (ej. 0.350 kg, o 0.1111 botellas de 900ml).
  */
 export const convertInputToStockQuantity = (
   quantity: number,
   inputUnit: RecipeInputUnit,
-  ingredientSaleMode: Product["sale_mode"]
+  ingredientSaleMode: Product["sale_mode"],
+  unitContent?: number | null
 ): number => {
   if (ingredientSaleMode === "weight") {
-    if (inputUnit === "g") return round4(quantity / 1000);
+    if (inputUnit === "g" || inputUnit === "ml") return round4(quantity / 1000);
     return round4(quantity);
   }
-  // Si el insumo se controla por unidad, se descuenta 1:1 (o en gramos si excepcionalmente usaron g)
-  if (inputUnit === "g") return round4(quantity / 1000);
+  // Producto almacenado por unidad (ej. botella de 900 ml, paquete de 500 g, bidón de 5 L)
+  if (inputUnit === "unit") return round4(quantity);
+  if (inputUnit === "ml" || inputUnit === "g") {
+    const content = unitContent && unitContent > 0 ? unitContent : 1000;
+    return round4(quantity / content);
+  }
+  if (inputUnit === "l" || inputUnit === "kg") {
+    const content = unitContent && unitContent > 0 ? unitContent : 1;
+    return round4(quantity / content);
+  }
   return round4(quantity);
 };
 
 /**
  * Calcula costos de tanda, costo por unidad, ganancia y máximo producible
- * con el inventario actual de insumos.
+ * tanto con el Stock de Producción como con el Stock combinado (Producción + General).
  */
 export const calculateRecipeFinancials = (
   recipe: Pick<Recipe, "batch_yield" | "indirect_cost">,
-  items: Array<Pick<RecipeItem, "ingredient_product_id" | "quantity_per_batch" | "input_unit">>,
+  items: Array<
+    Pick<RecipeItem, "ingredient_product_id" | "quantity_per_batch" | "input_unit" | "unit_content">
+  >,
   finishedProduct: Product | undefined,
-  productsById: Map<string, Product>
+  productsById: Map<string, Product>,
+  productionStockByProductId?: Map<string, ProductionStockItem>
 ): RecipeFinancialSummary => {
   const safeYield = Math.max(0.001, Number(recipe.batch_yield) || 1);
   let ingredientsCostPerBatch = 0;
+  let maxProducibleFromProduction: number | null = null;
   let maxProducibleUnits: number | null = null;
   let limitingIngredientName: string | null = null;
 
@@ -110,17 +150,29 @@ export const calculateRecipeFinancials = (
     const stockQtyPerBatch = convertInputToStockQuantity(
       Number(item.quantity_per_batch) || 0,
       item.input_unit,
-      ing.sale_mode
+      ing.sale_mode,
+      item.unit_content
     );
     const ingCost = Number(ing.cost_price) || 0;
     ingredientsCostPerBatch += stockQtyPerBatch * ingCost;
 
     if (stockQtyPerBatch > 0) {
-      const currentStock = Math.max(0, Number(ing.stock_current) || 0);
-      const batchesPossible = currentStock / stockQtyPerBatch;
-      const unitsPossible = Math.floor(batchesPossible * safeYield * 1000) / 1000;
-      if (maxProducibleUnits === null || unitsPossible < maxProducibleUnits) {
-        maxProducibleUnits = Math.max(0, round3(unitsPossible));
+      const prodStock = Math.max(
+        0,
+        Number(productionStockByProductId?.get(ing.id)?.quantity) || 0
+      );
+      const generalStock = Math.max(0, Number(ing.stock_current) || 0);
+      const combinedStock = prodStock + generalStock;
+
+      const prodUnitsPossible = Math.floor((prodStock / stockQtyPerBatch) * safeYield * 1000) / 1000;
+      if (maxProducibleFromProduction === null || prodUnitsPossible < maxProducibleFromProduction) {
+        maxProducibleFromProduction = Math.max(0, round3(prodUnitsPossible));
+      }
+
+      const totalUnitsPossible =
+        Math.floor((combinedStock / stockQtyPerBatch) * safeYield * 1000) / 1000;
+      if (maxProducibleUnits === null || totalUnitsPossible < maxProducibleUnits) {
+        maxProducibleUnits = Math.max(0, round3(totalUnitsPossible));
         limitingIngredientName = ing.name;
       }
     }
@@ -131,8 +183,7 @@ export const calculateRecipeFinancials = (
   const unitCost = round2(totalCostPerBatch / safeYield);
   const salePrice = Number(finishedProduct?.price) || 0;
   const unitProfit = round2(salePrice - unitCost);
-  const marginPercent =
-    salePrice > 0 ? round2((unitProfit / salePrice) * 100) : 0;
+  const marginPercent = salePrice > 0 ? round2((unitProfit / salePrice) * 100) : 0;
 
   return {
     ingredientsCostPerBatch: round2(ingredientsCostPerBatch),
@@ -141,6 +192,7 @@ export const calculateRecipeFinancials = (
     salePrice,
     unitProfit,
     marginPercent,
+    maxProducibleFromProduction,
     maxProducibleUnits,
     limitingIngredientName,
   };
@@ -150,14 +202,216 @@ export const productionService = {
   getRecipesByTenant: (tenantId: string) =>
     recipesCrud.query(tenantId, { order: { column: "name", ascending: true } }),
 
-  getRecipeItemsByTenant: (tenantId: string) =>
-    recipeItemsCrud.getAllByTenant(tenantId),
+  getRecipeItemsByTenant: (tenantId: string) => recipeItemsCrud.getAllByTenant(tenantId),
 
-  getOrdersByTenant: (tenantId: string, limit = 150) =>
+  getOrdersByTenant: (tenantId: string, limit = 300) =>
     productionOrdersCrud.query(tenantId, {
       order: { column: "created_at", ascending: false },
       limit,
     }),
+
+  getProductionStockByTenant: (tenantId: string) =>
+    productionStockCrud.getAllByTenant(tenantId),
+
+  getProductionStockMovementsByTenant: (tenantId: string, limit = 150) =>
+    productionStockMovementsCrud.query(tenantId, {
+      order: { column: "created_at", ascending: false },
+      limit,
+    }),
+
+  /**
+   * Transfiere mercadería entre el Stock General (Ventas) y el Stock Interno de Producción.
+   */
+  async transferProductionStock(
+    tenantId: string,
+    payload: TransferProductionStockPayload
+  ): Promise<void> {
+    const { product, quantity, direction, notes, userId } = payload;
+    const qty = round4(Math.max(0, Number(quantity) || 0));
+    if (qty <= 0) throw new Error("La cantidad a transferir debe ser mayor a 0");
+
+    const existingList = await productionStockCrud.query(tenantId, {
+      eq: { product_id: product.id },
+    });
+    const existingProd = existingList[0] ?? null;
+    const currentProdQty = Number(existingProd?.quantity) || 0;
+    const currentGeneralQty = Number(product.stock_current) || 0;
+
+    if (direction === "to_production") {
+      if (qty > currentGeneralQty) {
+        throw new Error(
+          `Stock general insuficiente para "${product.name}". Disponible: ${currentGeneralQty}`
+        );
+      }
+
+      const nextGeneral = round4(Math.max(0, currentGeneralQty - qty));
+      const nextProd = round4(currentProdQty + qty);
+
+      await productsService.update(tenantId, product.id, { stock_current: nextGeneral });
+
+      if (existingProd) {
+        await productionStockCrud.update(tenantId, existingProd.id, { quantity: nextProd });
+      } else {
+        await productionStockCrud.create(tenantId, {
+          product_id: product.id,
+          quantity: nextProd,
+        });
+      }
+
+      const noteText = notes?.trim() || `Apartado a Stock de Producción: ${product.name}`;
+      await Promise.all([
+        stockService.create(tenantId, {
+          product_id: product.id,
+          movement_type: "out",
+          quantity: qty,
+          reference_type: "production_transfer",
+          reference_id: null,
+          notes: noteText,
+          created_by: userId ?? null,
+        }),
+        productionStockMovementsCrud.create(tenantId, {
+          product_id: product.id,
+          movement_type: "transfer_in",
+          quantity: qty,
+          reference_id: null,
+          notes: noteText,
+          created_by: userId ?? null,
+        }),
+      ]);
+    } else {
+      if (qty > currentProdQty) {
+        throw new Error(
+          `Stock de producción insuficiente para devolver "${product.name}". Disponible: ${currentProdQty}`
+        );
+      }
+
+      const nextProd = round4(Math.max(0, currentProdQty - qty));
+      const nextGeneral = round4(currentGeneralQty + qty);
+
+      if (existingProd) {
+        await productionStockCrud.update(tenantId, existingProd.id, { quantity: nextProd });
+      }
+
+      await productsService.update(tenantId, product.id, { stock_current: nextGeneral });
+
+      const noteText = notes?.trim() || `Devuelto a Stock General: ${product.name}`;
+      await Promise.all([
+        productionStockMovementsCrud.create(tenantId, {
+          product_id: product.id,
+          movement_type: "transfer_out",
+          quantity: qty,
+          reference_id: null,
+          notes: noteText,
+          created_by: userId ?? null,
+        }),
+        stockService.create(tenantId, {
+          product_id: product.id,
+          movement_type: "in",
+          quantity: qty,
+          reference_type: "production_transfer",
+          reference_id: null,
+          notes: noteText,
+          created_by: userId ?? null,
+        }),
+      ]);
+    }
+  },
+
+  /**
+   * Transfiere múltiples productos en lote entre Stock General y Stock de Producción
+   * usando operaciones paralelas y batch inserts para máxima velocidad.
+   */
+  async transferProductionStockBatch(
+    tenantId: string,
+    payload: TransferProductionStockBatchPayload
+  ): Promise<void> {
+    const { items, direction, productionStockByProductId, notes, userId } = payload;
+    const validItems = items
+      .map((i) => ({ product: i.product, qty: round4(Math.max(0, Number(i.quantity) || 0)) }))
+      .filter((i) => i.qty > 0);
+
+    if (validItems.length === 0) {
+      throw new Error("Agregá al menos un insumo con cantidad mayor a 0");
+    }
+
+    // Validar disponibilidad antes de ejecutar
+    for (const { product, qty } of validItems) {
+      const currentGeneral = Number(product.stock_current) || 0;
+      const currentProd = Number(productionStockByProductId.get(product.id)?.quantity) || 0;
+      if (direction === "to_production" && qty > currentGeneral) {
+        throw new Error(
+          `Stock general insuficiente para "${product.name}". Disponible: ${currentGeneral}`
+        );
+      }
+      if (direction === "to_general" && qty > currentProd) {
+        throw new Error(
+          `Stock de producción insuficiente para devolver "${product.name}". Disponible: ${currentProd}`
+        );
+      }
+    }
+
+    const stockMovements: CreateStockMovementInput[] = [];
+    const prodMovements: Array<CreateEntityInput<ProductionStockMovement>> = [];
+
+    await Promise.all(
+      validItems.map(async ({ product, qty }) => {
+        const existingProd = productionStockByProductId.get(product.id) ?? null;
+        const currentProdQty = Number(existingProd?.quantity) || 0;
+        const currentGeneralQty = Number(product.stock_current) || 0;
+
+        const nextGeneral =
+          direction === "to_production"
+            ? round4(Math.max(0, currentGeneralQty - qty))
+            : round4(currentGeneralQty + qty);
+        const nextProd =
+          direction === "to_production"
+            ? round4(currentProdQty + qty)
+            : round4(Math.max(0, currentProdQty - qty));
+
+        const noteText =
+          notes?.trim() ||
+          (direction === "to_production"
+            ? `Apartado a Stock de Producción: ${product.name}`
+            : `Devuelto a Stock General: ${product.name}`);
+
+        await Promise.all([
+          productsService.update(tenantId, product.id, { stock_current: nextGeneral }),
+          existingProd
+            ? productionStockCrud.update(tenantId, existingProd.id, { quantity: nextProd })
+            : productionStockCrud.create(tenantId, {
+                product_id: product.id,
+                quantity: nextProd,
+              }),
+        ]);
+
+        stockMovements.push({
+          product_id: product.id,
+          movement_type: direction === "to_production" ? "out" : "in",
+          quantity: qty,
+          reference_type: "production_transfer",
+          reference_id: null,
+          notes: noteText,
+          created_by: userId ?? null,
+        });
+
+        prodMovements.push({
+          product_id: product.id,
+          movement_type: direction === "to_production" ? "transfer_in" : "transfer_out",
+          quantity: qty,
+          reference_id: null,
+          notes: noteText,
+          created_by: userId ?? null,
+        });
+      })
+    );
+
+    await Promise.all([
+      stockMovements.length ? stockService.createMany(tenantId, stockMovements) : Promise.resolve(),
+      prodMovements.length
+        ? productionStockMovementsCrud.createMany(tenantId, prodMovements)
+        : Promise.resolve(),
+    ]);
+  },
 
   async saveRecipeWithItems(
     tenantId: string,
@@ -200,6 +454,10 @@ export const productionService = {
       ingredient_product_id: item.ingredient_product_id,
       quantity_per_batch: round4(Number(item.quantity_per_batch)),
       input_unit: item.input_unit,
+      unit_content:
+        item.unit_content && Number(item.unit_content) > 0
+          ? round3(Number(item.unit_content))
+          : null,
     }));
 
     const savedItems = itemInputs.length
@@ -243,10 +501,10 @@ export const productionService = {
 
   /**
    * Ejecuta un lote de producción (por unidades o por tandas):
-   * 1. Calcula el factor proporcional respecto a la tanda base.
-   * 2. Registra la orden en `production_orders`.
-   * 3. Descuenta insumos de `products` y registra movimientos `"out"`.
-   * 4. Suma unidades producidas al producto terminado y registra movimiento `"in"`.
+   * 1. Descuenta primero del Stock de Producción (`production_stock`).
+   * 2. Si falta stock en Producción y `allowGeneralStockFallback === true`, descuenta la diferencia del Stock General (`products.stock_current`).
+   * 3. Registra la orden en `production_orders` con el detalle de cuánto salió de cada stock.
+   * 4. Suma unidades producidas al producto terminado en `products` (disponible para venta).
    */
   async executeProductionOrder(
     tenantId: string,
@@ -257,9 +515,11 @@ export const productionService = {
       items,
       finishedProduct,
       productsById,
+      productionStockByProductId,
       inputMode,
       amount,
       wasteUnits = 0,
+      allowGeneralStockFallback = false,
       notes,
       userId,
     } = payload;
@@ -291,8 +551,20 @@ export const productionService = {
       const stockDeducted = convertInputToStockQuantity(
         qtyUsedInInputUnit,
         item.input_unit,
-        ing.sale_mode
+        ing.sale_mode,
+        item.unit_content
       );
+      const prodStockItem = productionStockByProductId.get(ing.id);
+      const availProd = Math.max(0, Number(prodStockItem?.quantity) || 0);
+      const fromProduction = round4(Math.min(availProd, stockDeducted));
+      const fromGeneral = round4(Math.max(0, stockDeducted - fromProduction));
+
+      if (fromGeneral > 0 && !allowGeneralStockFallback) {
+        throw new Error(
+          `Stock de producción insuficiente para "${ing.name}". Confirmá tomar la diferencia del Stock General.`
+        );
+      }
+
       const unitCost = Number(ing.cost_price) || 0;
       const lineCost = round2(stockDeducted * unitCost);
       ingredientsCost += lineCost;
@@ -303,6 +575,8 @@ export const productionService = {
         input_unit: item.input_unit,
         quantity_used: qtyUsedInInputUnit,
         stock_deducted: stockDeducted,
+        from_production_stock: fromProduction,
+        from_general_stock: fromGeneral,
         unit_cost: unitCost,
         total_cost: lineCost,
       });
@@ -332,29 +606,50 @@ export const productionService = {
       created_by: userId ?? null,
     });
 
-    const movementNotesOut = `Consumo producción: ${finishedProduct.name} (${unitsProduced} ${recipe.yield_unit === "kg" ? "kg" : "u."})`;
-    const movementNotesIn = `Alta por producción: ${unitsProduced} ${recipe.yield_unit === "kg" ? "kg" : "u."} (${round2(batchesCount)} tanda/s)`;
+    const yieldUnitLabel = recipe.yield_unit === "kg" ? "kg" : recipe.yield_unit === "l" ? "L" : "u.";
+    const movementNotesOut = `Consumo producción: ${finishedProduct.name} (${unitsProduced} ${yieldUnitLabel})`;
+    const movementNotesIn = `Alta por producción: ${unitsProduced} ${yieldUnitLabel} (${round2(batchesCount)} tanda/s)`;
 
-    const stockMovementInputs: CreateStockMovementInput[] = snapshots
-      .filter((s) => s.stock_deducted > 0)
-      .map((s) => ({
-        product_id: s.ingredient_product_id,
-        movement_type: "out" as const,
-        quantity: s.stock_deducted,
-        reference_type: "production",
-        reference_id: order.id,
-        notes: movementNotesOut,
-        created_by: userId ?? null,
-      }));
+    const stockMovementInputs: CreateStockMovementInput[] = [];
 
-    // Descontar insumos
+    // Descontar insumos de Stock Producción y/o Stock General
     await Promise.all(
       snapshots.map(async (s) => {
-        if (s.stock_deducted <= 0) return;
-        const ing = productsById.get(s.ingredient_product_id);
-        if (!ing) return;
-        const nextStock = round3(Math.max(0, (Number(ing.stock_current) || 0) - s.stock_deducted));
-        await productsService.update(tenantId, ing.id, { stock_current: nextStock });
+        const fromProd = s.from_production_stock ?? 0;
+        const fromGen = s.from_general_stock ?? 0;
+
+        if (fromProd > 0) {
+          const prodItem = productionStockByProductId.get(s.ingredient_product_id);
+          if (prodItem) {
+            const nextProdQty = round4(Math.max(0, (Number(prodItem.quantity) || 0) - fromProd));
+            await productionStockCrud.update(tenantId, prodItem.id, { quantity: nextProdQty });
+          }
+          await productionStockMovementsCrud.create(tenantId, {
+            product_id: s.ingredient_product_id,
+            movement_type: "consume",
+            quantity: fromProd,
+            reference_id: order.id,
+            notes: movementNotesOut,
+            created_by: userId ?? null,
+          });
+        }
+
+        if (fromGen > 0) {
+          const ing = productsById.get(s.ingredient_product_id);
+          if (ing) {
+            const nextStock = round3(Math.max(0, (Number(ing.stock_current) || 0) - fromGen));
+            await productsService.update(tenantId, ing.id, { stock_current: nextStock });
+          }
+          stockMovementInputs.push({
+            product_id: s.ingredient_product_id,
+            movement_type: "out",
+            quantity: fromGen,
+            reference_type: "production",
+            reference_id: order.id,
+            notes: `${movementNotesOut} (desde Stock General)`,
+            created_by: userId ?? null,
+          });
+        }
       })
     );
 
@@ -373,7 +668,7 @@ export const productionService = {
 
     stockMovementInputs.push({
       product_id: finishedProduct.id,
-      movement_type: "in" as const,
+      movement_type: "in",
       quantity: unitsProduced,
       reference_type: "production",
       reference_id: order.id,
@@ -381,19 +676,22 @@ export const productionService = {
       created_by: userId ?? null,
     });
 
-    await stockService.createMany(tenantId, stockMovementInputs);
+    if (stockMovementInputs.length) {
+      await stockService.createMany(tenantId, stockMovementInputs);
+    }
 
     return order;
   },
 
   /**
    * Anula una orden de producción completada: revierte el stock de insumos
-   * y descuenta las unidades del producto terminado.
+   * (a Producción y/o General según de dónde salió) y descuenta las unidades del producto terminado.
    */
   async cancelProductionOrder(
     tenantId: string,
     order: ProductionOrder,
     productsById: Map<string, Product>,
+    productionStockByProductId: Map<string, ProductionStockItem>,
     userId?: string | null
   ): Promise<ProductionOrder> {
     if (order.status === "cancelled") return order;
@@ -403,33 +701,62 @@ export const productionService = {
         status: "cancelled",
       })) ?? { ...order, status: "cancelled" as const };
 
-    const movements = [];
+    const movements: CreateStockMovementInput[] = [];
 
     for (const snap of order.ingredients_snapshot ?? []) {
-      if (snap.stock_deducted <= 0) continue;
-      const ing = productsById.get(snap.ingredient_product_id);
-      if (ing) {
-        const restored = round3((Number(ing.stock_current) || 0) + snap.stock_deducted);
-        await productsService.update(tenantId, ing.id, { stock_current: restored });
+      const hasSplit =
+        snap.from_production_stock !== undefined || snap.from_general_stock !== undefined;
+      const restoreProd = hasSplit ? snap.from_production_stock ?? 0 : 0;
+      const restoreGen = hasSplit ? snap.from_general_stock ?? 0 : snap.stock_deducted;
+
+      if (restoreProd > 0) {
+        const prodItem = productionStockByProductId.get(snap.ingredient_product_id);
+        if (prodItem) {
+          const restored = round4((Number(prodItem.quantity) || 0) + restoreProd);
+          await productionStockCrud.update(tenantId, prodItem.id, { quantity: restored });
+        } else {
+          await productionStockCrud.create(tenantId, {
+            product_id: snap.ingredient_product_id,
+            quantity: round4(restoreProd),
+          });
+        }
+        await productionStockMovementsCrud.create(tenantId, {
+          product_id: snap.ingredient_product_id,
+          movement_type: "reversal",
+          quantity: restoreProd,
+          reference_id: order.id,
+          notes: `Reversión por anulación de producción: ${order.product_name_snapshot}`,
+          created_by: userId ?? null,
+        });
       }
-      movements.push({
-        product_id: snap.ingredient_product_id,
-        movement_type: "in" as const,
-        quantity: snap.stock_deducted,
-        reference_type: "production_reversal",
-        reference_id: order.id,
-        notes: `Reversión por anulación de producción: ${order.product_name_snapshot}`,
-        created_by: userId ?? null,
-      });
+
+      if (restoreGen > 0) {
+        const ing = productsById.get(snap.ingredient_product_id);
+        if (ing) {
+          const restored = round3((Number(ing.stock_current) || 0) + restoreGen);
+          await productsService.update(tenantId, ing.id, { stock_current: restored });
+        }
+        movements.push({
+          product_id: snap.ingredient_product_id,
+          movement_type: "in",
+          quantity: restoreGen,
+          reference_type: "production_reversal",
+          reference_id: order.id,
+          notes: `Reversión por anulación de producción: ${order.product_name_snapshot}`,
+          created_by: userId ?? null,
+        });
+      }
     }
 
     const finished = productsById.get(order.product_id);
     if (finished && order.units_produced > 0) {
-      const reverted = round3(Math.max(0, (Number(finished.stock_current) || 0) - order.units_produced));
+      const reverted = round3(
+        Math.max(0, (Number(finished.stock_current) || 0) - order.units_produced)
+      );
       await productsService.update(tenantId, finished.id, { stock_current: reverted });
       movements.push({
         product_id: order.product_id,
-        movement_type: "out" as const,
+        movement_type: "out",
         quantity: order.units_produced,
         reference_type: "production_reversal",
         reference_id: order.id,

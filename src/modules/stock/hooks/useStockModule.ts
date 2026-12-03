@@ -6,7 +6,7 @@ import { productsService } from "@/services/products.service";
 import { settingsService } from "@/services/settings.service";
 import { stockService } from "@/services/stock.service";
 import type { Product, StockMovement, StockSettings } from "@/types/entities";
-import { isStockTrackingEnabled } from "@/utils/stock-tracking";
+import { isStockTrackingEnabled, serializeStockTracking } from "@/utils/stock-tracking";
 import type { StockBatchAdjustmentValues } from "@/modules/stock/types/stock-adjustment.types";
 
 type FeedbackType = "success" | "error";
@@ -432,6 +432,50 @@ export const useStockModule = (tenantId: string | null, userId: string | null) =
     }
   };
 
+  const disableStockTracking = async (productId: string): Promise<boolean> => {
+    if (!tenantId) return false;
+
+    const product = products.find((item) => item.id === productId);
+    if (!product) return false;
+
+    const nextDescription = serializeStockTracking(product.description, false);
+    setIsSubmitting(true);
+    try {
+      const updated = await productsService.update(tenantId, productId, {
+        description: nextDescription,
+      });
+      patchProductInState(productId, { description: nextDescription });
+      upsertProductInStore(updated ?? { ...product, description: nextDescription });
+
+      await auditService.createSafe(tenantId, {
+        user_id: userId,
+        module: "stock",
+        action: "disable_stock_tracking",
+        entity_type: "product",
+        entity_id: productId,
+        description: `Seguimiento de stock desactivado desde Control de Stock para: ${product.name}`,
+        metadata: {
+          previous_track_stock: true,
+          next_track_stock: false,
+        },
+      });
+
+      setFeedback({
+        type: "success",
+        message: `"${product.name}" fue quitado del seguimiento de stock.`,
+      });
+      return true;
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "No se pudo quitar el producto del seguimiento de stock.",
+      });
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const productsById = useMemo(
     () => new Map(products.map((product) => [product.id, product])),
     [products]
@@ -507,6 +551,7 @@ export const useStockModule = (tenantId: string | null, userId: string | null) =
     applyManualAdjustmentsBulk,
     updateStockThreshold,
     updateStockThresholdBulk,
+    disableStockTracking,
     categoryOptions,
   };
 };

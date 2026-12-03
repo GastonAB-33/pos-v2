@@ -4,12 +4,13 @@ import { ModalCloseButton } from "@/components/ui/ModalCloseButton";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { convertInputToStockQuantity } from "@/services/production.service";
 import type { EnrichedRecipe } from "@/modules/produccion/hooks/useProductionModule";
-import type { Product, ProductionInputMode } from "@/types/entities";
+import type { Product, ProductionInputMode, ProductionStockItem } from "@/types/entities";
 
 interface ProduceOrderModalProps {
   open: boolean;
   enriched: EnrichedRecipe | null;
   productsById: Map<string, Product>;
+  productionStockByProductId: Map<string, ProductionStockItem>;
   isSubmitting: boolean;
   onClose: () => void;
   onConfirm: (params: {
@@ -17,6 +18,7 @@ interface ProduceOrderModalProps {
     inputMode: ProductionInputMode;
     amount: number;
     wasteUnits?: number;
+    allowGeneralStockFallback?: boolean;
     notes?: string;
   }) => Promise<void>;
 }
@@ -31,6 +33,7 @@ export const ProduceOrderModal = ({
   open,
   enriched,
   productsById,
+  productionStockByProductId,
   isSubmitting,
   onClose,
   onConfirm,
@@ -41,6 +44,7 @@ export const ProduceOrderModal = ({
   const [amountStr, setAmountStr] = useState<string>("1");
   const [wasteStr, setWasteStr] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
+  const [allowGeneralFallback, setAllowGeneralFallback] = useState<boolean>(false);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -49,6 +53,7 @@ export const ProduceOrderModal = ({
     setAmountStr(String(enriched.recipe.batch_yield || 1));
     setWasteStr("");
     setNotes("");
+    setAllowGeneralFallback(false);
     const timer = setTimeout(() => {
       amountInputRef.current?.focus();
       amountInputRef.current?.select();
@@ -75,19 +80,31 @@ export const ProduceOrderModal = ({
     }
 
     let ingredientsCost = 0;
-    let hasShortage = false;
+    let hasProdShortage = false;
+    let hasTotalShortage = false;
 
     const ingredientsBreakdown = items.map((item) => {
       const ing = productsById.get(item.ingredient_product_id);
       const qtyUsed = Number((Number(item.quantity_per_batch) * batchesCount).toFixed(3));
       const stockDeducted = ing
-        ? convertInputToStockQuantity(qtyUsed, item.input_unit, ing.sale_mode)
+        ? convertInputToStockQuantity(qtyUsed, item.input_unit, ing.sale_mode, item.unit_content)
         : qtyUsed;
-      const currentStock = Number(ing?.stock_current) || 0;
-      const nextStock = Number((currentStock - stockDeducted).toFixed(3));
-      const isShort = currentStock < stockDeducted;
-      if (isShort) hasShortage = true;
 
+      const currentProdStock = Math.max(
+        0,
+        Number(productionStockByProductId.get(item.ingredient_product_id)?.quantity) || 0
+      );
+      const currentGeneralStock = Math.max(0, Number(ing?.stock_current) || 0);
+
+      const fromProd = Number(Math.min(currentProdStock, stockDeducted).toFixed(4));
+      const missingFromProd = Number(Math.max(0, stockDeducted - fromProd).toFixed(4));
+      const isShortInProd = missingFromProd > 0;
+      const isShortInTotal = missingFromProd > currentGeneralStock;
+
+      if (isShortInProd) hasProdShortage = true;
+      if (isShortInTotal) hasTotalShortage = true;
+
+      const nextProdStock = Number(Math.max(0, currentProdStock - fromProd).toFixed(4));
       const lineCost = Number((stockDeducted * (Number(ing?.cost_price) || 0)).toFixed(2));
       ingredientsCost += lineCost;
 
@@ -98,14 +115,20 @@ export const ProduceOrderModal = ({
         stockUnit: ing?.sale_mode === "weight" ? "kg" : "u.",
         qtyUsed,
         stockDeducted,
-        currentStock,
-        nextStock,
-        isShort,
+        currentProdStock,
+        nextProdStock,
+        currentGeneralStock,
+        fromProd,
+        missingFromProd,
+        isShortInProd,
+        isShortInTotal,
         lineCost,
       };
     });
 
-    const totalCost = Number((ingredientsCost + (Number(recipe.indirect_cost) || 0) * batchesCount).toFixed(2));
+    const totalCost = Number(
+      (ingredientsCost + (Number(recipe.indirect_cost) || 0) * batchesCount).toFixed(2)
+    );
     const unitCost = unitsProduced > 0 ? Number((totalCost / unitsProduced).toFixed(2)) : 0;
     const salePrice = Number(finishedProduct?.price) || 0;
     const estimatedSale = Number((unitsProduced * salePrice).toFixed(2));
@@ -115,21 +138,35 @@ export const ProduceOrderModal = ({
       batchesCount: Number(batchesCount.toFixed(2)),
       unitsProduced,
       ingredientsBreakdown,
-      hasShortage,
+      hasProdShortage,
+      hasTotalShortage,
       totalCost,
       unitCost,
       estimatedSale,
       estimatedProfit,
       currentFinishedStock: Number(finishedProduct?.stock_current) || 0,
-      nextFinishedStock: Number(((Number(finishedProduct?.stock_current) || 0) + unitsProduced).toFixed(3)),
+      nextFinishedStock: Number(
+        ((Number(finishedProduct?.stock_current) || 0) + unitsProduced).toFixed(3)
+      ),
     };
-  }, [enriched, inputMode, amountStr, wasteStr, productsById]);
+  }, [enriched, inputMode, amountStr, wasteStr, productsById, productionStockByProductId]);
 
   if (!open || !enriched || !preview) return null;
 
-  const unitLabel = enriched.recipe.yield_unit === "kg" ? "kg" : "u.";
+  const unitLabel =
+    enriched.recipe.yield_unit === "kg"
+      ? "kg"
+      : enriched.recipe.yield_unit === "l"
+      ? "L"
+      : "u.";
   const amountNum = Number(amountStr) || 0;
-  const canSubmit = amountNum > 0 && preview.unitsProduced > 0 && !isSubmitting;
+  const needsFallbackConfirm = preview.hasProdShortage && !allowGeneralFallback;
+  const canSubmit =
+    amountNum > 0 &&
+    preview.unitsProduced > 0 &&
+    !isSubmitting &&
+    !needsFallbackConfirm &&
+    !preview.hasTotalShortage;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,6 +176,7 @@ export const ProduceOrderModal = ({
       inputMode,
       amount: amountNum,
       wasteUnits: Number(wasteStr) || 0,
+      allowGeneralStockFallback: preview.hasProdShortage ? allowGeneralFallback : false,
       notes,
     });
   };
@@ -162,7 +200,7 @@ export const ProduceOrderModal = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Descuenta insumos automáticamente y suma el elaborado al stock
+                Descuenta insumos del Stock de Producción y suma el elaborado al Stock General de Ventas
               </p>
             </div>
           </div>
@@ -291,7 +329,7 @@ export const ProduceOrderModal = ({
                   </strong>
                 </span>
                 <span className="font-mono text-slate-500 dark:text-slate-400">
-                  Stock producto: {preview.currentFinishedStock} →{" "}
+                  Stock venta: {preview.currentFinishedStock} →{" "}
                   <strong className="text-slate-900 dark:text-white">{preview.nextFinishedStock}</strong>
                 </span>
               </div>
@@ -299,19 +337,24 @@ export const ProduceOrderModal = ({
 
             {/* Desglose de insumos que se descuentan */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between flex-wrap gap-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                  Insumos a descontar del inventario
+                  Insumos a descontar (Stock de Producción)
                 </h4>
-                {preview.hasShortage ? (
+                {preview.hasTotalShortage ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">
+                    <AlertTriangle size={12} />
+                    Falta stock incluso en General
+                  </span>
+                ) : preview.hasProdShortage ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                     <AlertTriangle size={12} />
-                    Stock insuficiente (se permitirá descontar a 0)
+                    Falta stock en Producción
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
                     <CheckCircle2 size={12} />
-                    Insumos disponibles
+                    Disponible en Stock Producción
                   </span>
                 )}
               </div>
@@ -332,16 +375,23 @@ export const ProduceOrderModal = ({
                           {ing.name}
                         </p>
                         <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          Stock: {ing.currentStock} {ing.stockUnit} →{" "}
-                          <span
+                          Stock Prod.:{" "}
+                          <strong
                             className={
-                              ing.isShort
-                                ? "font-bold text-amber-600 dark:text-amber-400"
+                              ing.isShortInProd
+                                ? "text-amber-600 dark:text-amber-400"
                                 : "text-slate-700 dark:text-slate-300"
                             }
                           >
-                            {Math.max(0, ing.nextStock)} {ing.stockUnit}
-                          </span>
+                            {ing.currentProdStock} {ing.stockUnit}
+                          </strong>{" "}
+                          → {ing.nextProdStock} {ing.stockUnit}
+                          {ing.isShortInProd && (
+                            <span className="ml-1.5 text-amber-600 dark:text-amber-400 font-semibold">
+                              (Falta {ing.missingFromProd} {ing.stockUnit} • En General: {ing.currentGeneralStock}{" "}
+                              {ing.stockUnit})
+                            </span>
+                          )}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
@@ -356,6 +406,47 @@ export const ProduceOrderModal = ({
                   ))
                 )}
               </div>
+
+              {/* Consulta para tomar del Stock General si falta en Producción */}
+              {preview.hasProdShortage && (
+                <div
+                  className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+                    preview.hasTotalShortage
+                      ? "border-rose-300 bg-rose-50/90 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+                      : "border-amber-300 bg-amber-50/90 text-amber-900 dark:border-amber-700/80 dark:bg-amber-950/40 dark:text-amber-200"
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {preview.hasTotalShortage
+                          ? "No hay stock suficiente ni en Producción ni en el Stock General de Ventas."
+                          : "No tenés stock suficiente apartado en Producción para este lote."}
+                      </p>
+                      <p className="text-[11px] opacity-90">
+                        {preview.hasTotalShortage
+                          ? "Ingresá la compra o ajustá el stock antes de registrar esta producción."
+                          : "Podés apartar insumos desde la pestaña Stock Producción, o autorizar descontar la diferencia faltante directamente del Stock General de Ventas."}
+                      </p>
+                    </div>
+                  </div>
+
+                  {!preview.hasTotalShortage && (
+                    <label className="flex items-center gap-2 rounded-lg bg-white/80 dark:bg-slate-900/80 px-3 py-2 border border-amber-300/80 dark:border-amber-700/70 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowGeneralFallback}
+                        onChange={(e) => setAllowGeneralFallback(e.target.checked)}
+                        className="h-4 w-4 rounded text-blue-600 focus:ring-blue-500"
+                      />
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        Sí, descontar el faltante del Stock General de Ventas
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Nota opcional */}

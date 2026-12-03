@@ -9,6 +9,7 @@ import { useProductsStore } from "@/features/products/store/products.store";
 import { PaginationControls } from "@/components/ui/PaginationControls";
 import { usePagination } from "@/hooks/usePagination";
 import { BarcodeGeneratorModal } from "@/modules/productos/components/BarcodeGeneratorModal";
+import { CustomProductPrintModal } from "@/modules/productos/components/CustomProductPrintModal";
 import { ProductAuditLog } from "@/modules/productos/components/ProductAuditLog";
 import { ProductFilters } from "@/modules/productos/components/ProductFilters";
 import { ProductFormModal } from "@/modules/productos/components/ProductFormModal";
@@ -45,6 +46,7 @@ export const ProductsPage = () => {
   const [quickPriceInitialQuery, setQuickPriceInitialQuery] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [returnableModalOpen, setReturnableModalOpen] = useState(false);
+  const [customPrintOpen, setCustomPrintOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleRefreshCatalog = async () => {
@@ -193,6 +195,7 @@ export const ProductsPage = () => {
           onOpenCreate={() => setFormModal({ mode: "create", product: null })}
           onOpenImport={() => setImportOpen(true)}
           onOpenReturnablePackages={() => setReturnableModalOpen(true)}
+          onOpenCustomPrint={() => setCustomPrintOpen(true)}
           onExportXlsx={() => {
             const idsToExport = products.selectedIds.length > 0
               ? products.selectedIds
@@ -325,6 +328,14 @@ export const ProductsPage = () => {
           onConfirmImport={products.applyImportPreview}
         />
       ) : null}
+
+      <CustomProductPrintModal
+        open={customPrintOpen}
+        products={products.productsView}
+        categories={products.categoryOptions}
+        subcategories={products.subcategoryOptions}
+        onClose={() => setCustomPrintOpen(false)}
+      />
     </section>
   );
 };

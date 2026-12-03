@@ -757,8 +757,9 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
 
       const canAdjustProfitMargin = useAuthStore.getState().hasPermission("compras_margen", "write");
       const tenantSettings = await settingsService.getByTenant(tenantId).catch(() => null);
-      const isDoubleConfirmationConfigured =
-        Boolean(tenantSettings?.stock?.purchase_double_confirmation_enabled) || !canAdjustProfitMargin;
+      // Si el usuario tiene permiso total para ver/editar márgenes y precios de venta,
+      // sus propias facturas se confirman directamente; la doble confirmación aplica solo a terceros.
+      const isDoubleConfirmationConfigured = !canAdjustProfitMargin;
       const autoConfirmNoPriceChange = Boolean(
         tenantSettings?.stock?.purchase_double_confirmation_enabled &&
           tenantSettings?.stock?.purchase_auto_confirm_no_price_change
@@ -838,12 +839,11 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
         const newStock = roundQty(currentStock + totalIncomingQty);
 
         if (isDoubleConfirmation) {
-          // Doble confirmación activada: se actualiza stock e ingreso físico sin alterar precios de venta
+          // Doble confirmación activada: se actualiza stock físico sin alterar cost_price ni precio de venta
+          // para que el aprobador vea la variación real respecto al costo anterior del catálogo.
           const updated = await productsService.update(tenantId, resolvedProductId, {
             stock_current: newStock,
             stock: newStock,
-            cost_price: item.unit_cost > 0 ? item.unit_cost : currentProduct?.cost_price,
-            cost: item.unit_cost > 0 ? item.unit_cost : currentProduct?.cost_price,
           } as Partial<Product>);
           if (updated) {
             useProductsStore.getState().upsertProduct(updated);
@@ -1237,12 +1237,10 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
             useProductsStore.getState().upsertProduct(updated);
           }
         } else if (deltaQty !== 0) {
-          // Si guardó progreso pero cambió stock físico, sincronizar stock del producto
+          // Si guardó progreso pero cambió stock físico, sincronizar solo stock (sin pisar cost_price hasta confirmar)
           const updated = await productsService.update(tenantId, item.productId, {
             stock_current: updatedStock,
             stock: updatedStock,
-            cost_price: item.unitCost,
-            cost: item.unitCost,
           } as Partial<Product>);
           if (updated) {
             useProductsStore.getState().upsertProduct(updated);

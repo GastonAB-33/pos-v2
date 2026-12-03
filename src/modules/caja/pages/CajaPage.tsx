@@ -135,6 +135,7 @@ export const CajaPage = () => {
     getCurrentAccountDailySummary,
     getDailyMovements,
     getSessionMovements,
+    getExternalDailyMovements,
     isLoading,
     isBackgroundRefreshing,
     isSubmitting,
@@ -238,11 +239,25 @@ export const CajaPage = () => {
   const cashExpenses = dailySessionTotals.expenses;
   const digitalExpenses = Math.max(0, totalExpenses - cashExpenses);
   const detailMovements = useMemo(() => {
-    if (detailSessionId) {
-      return getSessionMovements(detailSessionId);
-    }
-    return getDailyMovements(activeDetailDate, "all");
-  }, [detailSessionId, activeDetailDate, getSessionMovements, getDailyMovements]);
+    const baseMovements = detailSessionId
+      ? getSessionMovements(detailSessionId)
+      : getDailyMovements(activeDetailDate, "all");
+    const selectedSessionObj = detailSessionId
+      ? sessionHistory.find((s) => s.id === detailSessionId) ?? null
+      : null;
+    const externalMovements = getExternalDailyMovements(activeDetailDate, selectedSessionObj);
+    if (externalMovements.length === 0) return baseMovements;
+    return [...baseMovements, ...externalMovements].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    );
+  }, [
+    detailSessionId,
+    activeDetailDate,
+    sessionHistory,
+    getSessionMovements,
+    getDailyMovements,
+    getExternalDailyMovements,
+  ]);
 
   const activeDateSessions = useMemo(() => {
     if (!activeDetailDate) return [];
