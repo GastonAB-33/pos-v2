@@ -76,6 +76,7 @@ export const matchesProductSearch = (
     compactCode &&
     (
       compactCode.startsWith(compactQuery) ||
+      (compactQuery.length >= 8 && /^\d+$/.test(compactQuery) && compactCode.length >= 8 && (compactQuery.endsWith(compactCode) || compactQuery.startsWith(compactCode))) ||
       (strippedQuery && strippedCode && strippedCode === strippedQuery) ||
       (!hasLeadingZeros && strippedQuery && strippedCode && strippedCode.startsWith(strippedQuery))
     )
@@ -85,6 +86,8 @@ export const matchesProductSearch = (
     const strippedB = b.replace(/^0+/, "");
     return (
       b.startsWith(compactQuery) ||
+      (compactQuery.length >= 6 && /^\d+$/.test(compactQuery) && b.includes(compactQuery)) ||
+      (compactQuery.length >= 8 && /^\d+$/.test(compactQuery) && b.length >= 8 && (compactQuery.endsWith(b) || compactQuery.startsWith(b))) ||
       (strippedQuery && strippedB && strippedB === strippedQuery) ||
       (!hasLeadingZeros && strippedQuery && strippedB && strippedB.startsWith(strippedQuery))
     );
