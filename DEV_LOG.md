@@ -18,6 +18,16 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-04] - Compras: Vista Completa "Ver" (Sin Modal Detalle), Gestión de Fotos en Cualquier Momento, Zoom y Optimización R2 WebP
+* **Zona:** `src/modules/compras/` (`PurchasesHistoryTable.tsx`, `PurchasePricingReviewPanel.tsx`, `PurchasePhotosModal.tsx`, `InvoicePhotoLightbox.tsx`, `PurchaseCheckoutPanel.tsx`, `usePurchasesModule.ts`, `ComprasPage.tsx`, `invoice-photos.ts`)
+* **Objetivo:** Reemplazar el modal emergente de Detalle por una vista completa de factura (`Ver`, solo lectura si está confirmada), permitir subir/ver fotos de facturas en cualquier momento desde la lista o desde la vista interna, sumar visor con zoom/rotación y optimizar imágenes en Cloudflare R2.
+* **Cambios:**
+  * Se eliminó el modal emergente de Detalle en `PurchasesHistoryTable.tsx` y se reemplazó por el botón **Ver**, que abre `PurchasePricingReviewPanel.tsx` en modo `readOnly` cuando la compra está confirmada (sin permitir editar precios ni cantidades) o editable si está en `pending_pricing`.
+  * Se agregó el botón **Fotos / Subir foto** al lado de **Ver** (desktop y móvil) y dentro de `PurchasePricingReviewPanel.tsx`, conectado a `PurchasePhotosModal.tsx` y `updatePurchasePhotos` en `usePurchasesModule.ts` para adjuntar/quitar fotos en cualquier momento.
+  * Se creó `InvoicePhotoLightbox.tsx` con controles de zoom (`+`, `-`, rueda del mouse, doble clic), arrastre/paneo, rotación de 90° y navegación entre páginas.
+  * Se creó `optimizeAndUploadInvoicePhoto` (`invoice-photos.ts`): comprime a **WebP** (máx. 1800px, calidad 0.78, ~90-180 KB) y sube a **Cloudflare R2** en la carpeta `comprobantes`, guardando solo la URL en base de datos.
+* **Próximos pasos:** Verificado con `npm run build`.
+
 ### [2026-12-04] - Compras: Búsqueda Automática en Catálogo Global al No Encontrar Producto
 * **Zona:** `src/modules/compras/components/PurchaseCart.tsx`
 * **Objetivo:** Permitir que en Compras a Proveedores, cuando un código de barras no exista en el inventario local, se consulte automáticamente el **Catálogo Maestro Global** (`masterProductsService.getByBarcode`) igual que en el POS.

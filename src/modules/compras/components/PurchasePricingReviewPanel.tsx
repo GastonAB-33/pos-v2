@@ -8,12 +8,12 @@ import {
   Save,
   Tag,
   User,
-  X,
 } from "lucide-react";
 import type { Purchase, Supplier } from "@/types/entities";
 import { computePricingForward, computePricingBackward } from "@/modules/productos/utils/product-pricing";
 import { parseInvoicePhotos } from "@/modules/compras/utils/invoice-photos";
 import { PurchaseCostDiffBadge } from "@/modules/compras/components/PurchaseCostDiffBadge";
+import { PurchasePhotosModal } from "@/modules/compras/components/PurchasePhotosModal";
 import type { PurchaseReviewConfirmationPayload, PurchaseReviewItemPayload } from "@/modules/compras/hooks/usePurchasesModule";
 
 interface PurchasePricingReviewPanelProps {
@@ -21,8 +21,11 @@ interface PurchasePricingReviewPanelProps {
   supplier: Supplier | null;
   usersById?: Record<string, string>;
   disabled?: boolean;
+  readOnly?: boolean;
+  canUploadPhotos?: boolean;
   onBack: () => void;
   onConfirmReview: (payload: PurchaseReviewConfirmationPayload) => Promise<boolean>;
+  onUpdatePhotos?: (purchaseId: string, nextPhotoUrl: string | null) => Promise<boolean>;
 }
 
 interface EditableReviewItem {
@@ -74,10 +77,13 @@ export const PurchasePricingReviewPanel = ({
   supplier,
   usersById = {},
   disabled,
+  readOnly = false,
+  canUploadPhotos = false,
   onBack,
   onConfirmReview,
+  onUpdatePhotos,
 }: PurchasePricingReviewPanelProps) => {
-  const [photoViewerIndex, setPhotoViewerIndex] = useState<number | null>(null);
+  const [isPhotosModalOpen, setIsPhotosModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -410,41 +416,58 @@ export const PurchasePricingReviewPanel = ({
               <ArrowLeft className="h-4 w-4" />
               <span>Volver</span>
             </button>
-            <button
-              type="button"
-              onClick={handleSaveProgress}
-              disabled={isSubmitting || disabled}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition shadow-2xs cursor-pointer disabled:opacity-50"
-            >
-              <Save className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <span>Guardar progreso</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={handleSaveProgress}
+                disabled={isSubmitting || disabled}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition shadow-2xs cursor-pointer disabled:opacity-50"
+              >
+                <Save className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span>Guardar progreso</span>
+              </button>
+            )}
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100">
-                2da Confirmación: {purchase.document_number ? `${purchase.document_type || "Factura"} Nº ${purchase.document_number}` : purchase.purchase_number}
+                {readOnly ? "Detalle de Compra:" : "2da Confirmación:"}{" "}
+                {purchase.document_number ? `${purchase.document_type || "Factura"} Nº ${purchase.document_number}` : purchase.purchase_number}
               </h1>
               {purchase.document_number && (
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   ({purchase.purchase_number})
                 </span>
               )}
-              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-                Pendiente fijar precios
-              </span>
+              {readOnly ? (
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
+                  {purchase.status === "confirmed" ? "Confirmada (Solo lectura)" : "Solo lectura"}
+                </span>
+              ) : (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                  Pendiente fijar precios
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {photos.length > 0 && (
+        {(photos.length > 0 || (canUploadPhotos && onUpdatePhotos)) && (
           <button
             type="button"
-            onClick={() => setPhotoViewerIndex(0)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100 dark:border-brand-700 dark:bg-brand-950/50 dark:text-brand-300 shadow-2xs transition cursor-pointer"
+            onClick={() => setIsPhotosModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-2xs transition cursor-pointer ${
+              photos.length > 0
+                ? "border-brand-300 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-700 dark:bg-brand-950/50 dark:text-brand-300"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            }`}
           >
             <Camera className="h-4 w-4" />
-            <span>Ver factura física ({photos.length})</span>
+            <span>
+              {photos.length > 0
+                ? `Fotos de factura (${photos.length})`
+                : "Subir foto de factura"}
+            </span>
           </button>
         )}
       </div>
@@ -586,9 +609,10 @@ export const PurchasePricingReviewPanel = ({
                           type="number"
                           step="any"
                           min="0"
+                          disabled={readOnly}
                           value={item.quantity}
                           onChange={(e) => handleItemFieldChange(index, "quantity", e.target.value)}
-                          className="w-full h-8 rounded-lg border border-amber-300 bg-amber-100/60 dark:border-amber-700 dark:bg-amber-900/40 text-amber-950 dark:text-amber-100 px-2 text-xs font-black text-right outline-none focus:ring-1 focus:ring-amber-500"
+                          className="w-full h-8 rounded-lg border border-amber-300 bg-amber-100/60 dark:border-amber-700 dark:bg-amber-900/40 text-amber-950 dark:text-amber-100 px-2 text-xs font-black text-right outline-none focus:ring-1 focus:ring-amber-500 disabled:opacity-75 disabled:cursor-not-allowed"
                         />
                       </div>
 
@@ -601,6 +625,7 @@ export const PurchasePricingReviewPanel = ({
                           type="number"
                           step="any"
                           min="0"
+                          disabled={readOnly}
                           value={item.unitCost}
                           onChange={(e) => handleItemFieldChange(index, "unitCost", e.target.value)}
                           className={`w-full h-8 rounded-lg border px-2 text-xs font-black text-right outline-none focus:ring-1 ${
@@ -622,9 +647,10 @@ export const PurchasePricingReviewPanel = ({
                           type="number"
                           step="any"
                           min="0"
+                          disabled={readOnly}
                           value={item.bonifiedQuantity}
                           onChange={(e) => handleItemFieldChange(index, "bonifiedQuantity", e.target.value)}
-                          className="w-full h-8 rounded-lg border border-amber-300 bg-amber-100/60 dark:border-amber-700 dark:bg-amber-900/40 text-amber-950 dark:text-amber-100 px-2 text-xs font-black text-right outline-none focus:ring-1 focus:ring-amber-500"
+                          className="w-full h-8 rounded-lg border border-amber-300 bg-amber-100/60 dark:border-amber-700 dark:bg-amber-900/40 text-amber-950 dark:text-amber-100 px-2 text-xs font-black text-right outline-none focus:ring-1 focus:ring-amber-500 disabled:opacity-75 disabled:cursor-not-allowed"
                         />
                       </div>
 
@@ -638,9 +664,10 @@ export const PurchasePricingReviewPanel = ({
                           step="any"
                           min="0"
                           max="100"
+                          disabled={readOnly}
                           value={item.discountPercent}
                           onChange={(e) => handleItemFieldChange(index, "discountPercent", e.target.value)}
-                          className="w-full h-8 rounded-lg border border-amber-300 bg-amber-100/60 dark:border-amber-700 dark:bg-amber-900/40 text-amber-950 dark:text-amber-100 px-2 text-xs font-black text-right outline-none focus:ring-1 focus:ring-amber-500"
+                          className="w-full h-8 rounded-lg border border-amber-300 bg-amber-100/60 dark:border-amber-700 dark:bg-amber-900/40 text-amber-950 dark:text-amber-100 px-2 text-xs font-black text-right outline-none focus:ring-1 focus:ring-amber-500 disabled:opacity-75 disabled:cursor-not-allowed"
                         />
                       </div>
                     </div>
@@ -698,9 +725,10 @@ export const PurchasePricingReviewPanel = ({
                           IVA VENTA
                         </label>
                         <select
+                          disabled={readOnly}
                           value={item.vatPercent}
                           onChange={(e) => handleVatChange(index, e.target.value)}
-                          className="w-full h-8 rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-slate-100 px-2 outline-none focus:border-brand-500 cursor-pointer"
+                          className="w-full h-8 rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-slate-100 px-2 outline-none focus:border-brand-500 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
                         >
                           {VAT_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -720,9 +748,10 @@ export const PurchasePricingReviewPanel = ({
                             type="number"
                             step="any"
                             min="0"
+                            disabled={readOnly}
                             value={item.profitPercent}
                             onChange={(e) => handleProfitChange(index, e.target.value)}
-                            className="w-full h-8 rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-slate-100 px-2 pr-5 text-right outline-none focus:border-brand-500"
+                            className="w-full h-8 rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-slate-100 px-2 pr-5 text-right outline-none focus:border-brand-500 disabled:opacity-75 disabled:cursor-not-allowed"
                           />
                           <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">
                             %
@@ -743,9 +772,10 @@ export const PurchasePricingReviewPanel = ({
                             type="number"
                             step="any"
                             min="0"
+                            disabled={readOnly}
                             value={item.newSalePrice}
                             onChange={(e) => handleSalePriceChange(index, e.target.value)}
-                            className="w-full h-8 rounded-lg border border-emerald-400 bg-white dark:border-emerald-600 dark:bg-slate-900 text-xs font-black text-emerald-700 dark:text-emerald-300 pl-5 pr-2 text-right outline-none focus:ring-1 focus:ring-emerald-500 shadow-2xs"
+                            className="w-full h-8 rounded-lg border border-emerald-400 bg-white dark:border-emerald-600 dark:bg-slate-900 text-xs font-black text-emerald-700 dark:text-emerald-300 pl-5 pr-2 text-right outline-none focus:ring-1 focus:ring-emerald-500 shadow-2xs disabled:opacity-75 disabled:cursor-not-allowed"
                           />
                         </div>
                       </div>
@@ -804,59 +834,47 @@ export const PurchasePricingReviewPanel = ({
               disabled={isSubmitting}
               className="h-10 inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer disabled:opacity-50"
             >
-              Volver sin guardar
+              {readOnly ? "Volver al historial" : "Volver sin guardar"}
             </button>
-            <button
-              type="button"
-              onClick={handleSaveProgress}
-              disabled={isSubmitting || disabled}
-              className="h-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-4 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition shadow-2xs cursor-pointer disabled:opacity-50"
-            >
-              <Save className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span>
-                {isSubmitting ? "Guardando..." : "Guardar progreso y volver"}
-              </span>
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || disabled}
-              className="h-10 inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-5 text-xs font-black text-white hover:bg-emerald-500 active:scale-98 transition shadow-md cursor-pointer disabled:opacity-50"
-            >
-              <Check className="h-4 w-4 shrink-0" />
-              <span>
-                {isSubmitting
-                  ? "Confirmando y actualizando precios..."
-                  : "Confirmar Precios y Finalizar Compra"}
-              </span>
-            </button>
+            {!readOnly && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleSaveProgress}
+                  disabled={isSubmitting || disabled}
+                  className="h-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-4 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition shadow-2xs cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    {isSubmitting ? "Guardando..." : "Guardar progreso y volver"}
+                  </span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || disabled}
+                  className="h-10 inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-5 text-xs font-black text-white hover:bg-emerald-500 active:scale-98 transition shadow-md cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span>
+                    {isSubmitting
+                      ? "Confirmando y actualizando precios..."
+                      : "Confirmar Precios y Finalizar Compra"}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </form>
 
-      {/* Lightbox / Visor de Fotografías de la Factura Física */}
-      {photoViewerIndex !== null && photos.length > 0 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs animate-fadeIn">
-          <div className="relative max-h-[90vh] max-w-3xl overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 p-2 shadow-2xl">
-            <div className="flex items-center justify-between p-2 text-white border-b border-slate-800 mb-2">
-              <span className="text-xs font-bold">
-                Factura física adjunta ({photoViewerIndex + 1} de {photos.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setPhotoViewerIndex(null)}
-                className="rounded-lg p-1 hover:bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <img
-              src={photos[photoViewerIndex]}
-              alt="Factura"
-              className="max-h-[75vh] w-auto max-w-full rounded-lg object-contain mx-auto"
-            />
-          </div>
-        </div>
-      )}
+      <PurchasePhotosModal
+        open={isPhotosModalOpen}
+        purchase={purchase}
+        supplier={supplier}
+        canWrite={Boolean(canUploadPhotos && onUpdatePhotos)}
+        onClose={() => setIsPhotosModalOpen(false)}
+        onUpdatePhotos={onUpdatePhotos ?? (async () => false)}
+      />
     </div>
   );
 };

@@ -6,11 +6,11 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import { ArrowLeftRight, Camera, Tag, ChevronLeft, ChevronRight, ChevronDown, Download, Eye, Gift, Maximize2, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronLeft, ChevronRight, ChevronDown, Eye, Search, SlidersHorizontal, X } from "lucide-react";
 import type { Product, Purchase, Supplier } from "@/types/entities";
-import { IconButton } from "@/components/ui/IconButton";
+
 import { parseInvoicePhotos } from "@/modules/compras/utils/invoice-photos";
-import { PurchaseCostDiffBadge } from "@/modules/compras/components/PurchaseCostDiffBadge";
+import { PurchasePhotosModal } from "@/modules/compras/components/PurchasePhotosModal";
 import { cn } from "@/utils/cn";
 
 interface PurchaseHistoryRow {
@@ -26,6 +26,7 @@ interface PurchasesHistoryTableProps {
   onOpenReturnModal: (purchase: Purchase, supplier: Supplier | null) => void;
   onOpenPricingModal?: (purchase: Purchase, supplier: Supplier | null) => void;
   onEnterReviewPurchase?: (purchase: Purchase, supplier: Supplier | null) => void;
+  onUpdatePhotos?: (purchaseId: string, nextPhotoUrl: string | null) => Promise<boolean>;
   usersById?: Record<string, string>;
   products?: Product[];
 }
@@ -107,26 +108,18 @@ export const PurchasesHistoryTable = ({
   onOpenReturnModal,
   onOpenPricingModal,
   onEnterReviewPurchase,
-  usersById = {},
-  products,
+  onUpdatePhotos,
+  usersById: _usersById = {},
+  products: _products,
 }: PurchasesHistoryTableProps) => {
-  const [selectedPurchase, setSelectedPurchase] = useState<PurchaseHistoryRow | null>(null);
+  const [photosModalPurchaseId, setPhotosModalPurchaseId] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
-  const [photoViewerState, setPhotoViewerState] = useState<{ photos: string[]; index: number } | null>(null);
 
-  const openPhotoViewer = (photos: string[], initialIndex: number = 0) => {
-    if (!photos.length) return;
-    setPhotoViewerState({
-      photos,
-      index: Math.max(0, Math.min(initialIndex, photos.length - 1)),
-    });
-  };
-
-  const productsById = useMemo(
-    () => new Map((products ?? []).map((p) => [p.id, p])),
-    [products]
+  const photosModalTarget = useMemo(
+    () => (photosModalPurchaseId ? rows.find((r) => r.purchase.id === photosModalPurchaseId) ?? null : null),
+    [photosModalPurchaseId, rows]
   );
 
   const pendingPricingCount = useMemo(
@@ -225,51 +218,52 @@ export const PurchasesHistoryTable = ({
       cell: (info) => {
         const { purchase, supplier } = info.row.original;
         const isReturnable = purchase.status === "confirmed" || purchase.status === "partial_return";
+        const photos = parseInvoicePhotos(purchase.invoice_photo_url);
+        const isPendingReview = purchase.status === "pending_pricing" && (canApprovePricing ?? canWrite);
 
         return (
           <div className="flex items-center gap-1.5 whitespace-nowrap min-w-[170px]">
-            {(() => {
-              const photos = parseInvoicePhotos(purchase.invoice_photo_url);
-              if (!photos.length) return null;
-              return (
-                <button
-                  type="button"
-                  onClick={() => openPhotoViewer(photos, 0)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300 dark:hover:bg-brand-900/60"
-                  title={`Ver fotografía de la factura física adjunta (${photos.length} ${photos.length === 1 ? "foto" : "fotos"})`}
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>Factura{photos.length > 1 ? ` (${photos.length})` : ""}</span>
-                </button>
-              );
-            })()}
+            <button
+              type="button"
+              onClick={() =>
+                onEnterReviewPurchase
+                  ? onEnterReviewPurchase(purchase, supplier)
+                  : onOpenPricingModal?.(purchase, supplier)
+              }
+              disabled={disabled}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                isPendingReview
+                  ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-900/60 shadow-2xs"
+                  : "border-slate-200/90 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              }`}
+              title={
+                isPendingReview
+                  ? "Entrar a la compra para revisar y confirmar precios"
+                  : "Ver factura completa de la compra (solo lectura)"
+              }
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Ver</span>
+            </button>
 
             <button
               type="button"
-              onClick={() => setSelectedPurchase(info.row.original)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              title="Ver detalle de la compra"
+              onClick={() => setPhotosModalPurchaseId(purchase.id)}
+              disabled={disabled}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                photos.length > 0
+                  ? "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300 dark:hover:bg-brand-900/60"
+                  : "border-slate-200/90 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              }`}
+              title={
+                photos.length > 0
+                  ? `Ver o subir fotos de la factura (${photos.length})`
+                  : "Subir foto de la factura"
+              }
             >
-              <Eye className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-              Detalle
+              <Camera className="h-3.5 w-3.5" />
+              <span>{photos.length > 0 ? `Fotos (${photos.length})` : "Subir foto"}</span>
             </button>
-
-            {purchase.status === "pending_pricing" && (canApprovePricing ?? canWrite) && (onEnterReviewPurchase || onOpenPricingModal) ? (
-              <button
-                type="button"
-                onClick={() =>
-                  onEnterReviewPurchase
-                    ? onEnterReviewPurchase(purchase, supplier)
-                    : onOpenPricingModal?.(purchase, supplier)
-                }
-                disabled={disabled}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-900/60 shadow-2xs cursor-pointer"
-                title="Entrar a la compra para revisar datos del empleado y fijar precios de venta"
-              >
-                <Tag className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                <span>Entrar</span>
-              </button>
-            ) : null}
 
             {isReturnable && canWrite ? (
               <button
@@ -613,44 +607,44 @@ export const PurchasesHistoryTable = ({
                   <div className="flex flex-wrap items-center gap-2 pt-2.5">
                     {(() => {
                       const photos = parseInvoicePhotos(purchase.invoice_photo_url);
-                      if (!photos.length) return null;
+                      const isPendingReview =
+                        purchase.status === "pending_pricing" && (canApprovePricing ?? canWrite);
                       return (
-                        <button
-                          type="button"
-                          onClick={() => openPhotoViewer(photos, 0)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 py-2 px-3 text-xs font-semibold text-brand-700 shadow-xs transition hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
-                          title={`Ver ${photos.length > 1 ? `${photos.length} fotos` : "foto"} de la factura física adjunta`}
-                        >
-                          <Camera className="h-4 w-4" />
-                          <span>Factura{photos.length > 1 ? ` (${photos.length})` : ""}</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onEnterReviewPurchase
+                                ? onEnterReviewPurchase(purchase, supplier)
+                                : onOpenPricingModal?.(purchase, supplier)
+                            }
+                            disabled={disabled}
+                            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-semibold shadow-xs transition cursor-pointer ${
+                              isPendingReview
+                                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            }`}
+                          >
+                            <Eye className="h-4 w-4" />
+                            <span>Ver</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setPhotosModalPurchaseId(purchase.id)}
+                            disabled={disabled}
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-lg border py-2 px-3 text-xs font-semibold shadow-xs transition cursor-pointer ${
+                              photos.length > 0
+                                ? "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
+                                : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            }`}
+                          >
+                            <Camera className="h-4 w-4" />
+                            <span>{photos.length > 0 ? `Fotos (${photos.length})` : "Subir foto"}</span>
+                          </button>
+                        </>
                       );
                     })()}
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPurchase(row)}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                    >
-                      <Eye className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-                      Ver detalle
-                    </button>
-
-                    {purchase.status === "pending_pricing" && (canApprovePricing ?? canWrite) && (onEnterReviewPurchase || onOpenPricingModal) ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onEnterReviewPurchase
-                            ? onEnterReviewPurchase(purchase, supplier)
-                            : onOpenPricingModal?.(purchase, supplier)
-                        }
-                        disabled={disabled}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-300 cursor-pointer"
-                      >
-                        <Tag className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                        <span>Entrar a la compra</span>
-                      </button>
-                    ) : null}
 
                     {isReturnable && canWrite ? (
                       <button
@@ -767,419 +761,14 @@ export const PurchasesHistoryTable = ({
         </>
       )}
 
-      {/* Modal de Detalle de Compra */}
-      {selectedPurchase ? (
-        <section className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--ui-overlay)] p-2 sm:p-4 backdrop-blur-[1px]">
-          <div className="flex max-h-[92dvh] sm:max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <header className="flex items-start justify-between gap-3 border-b border-slate-200 p-4 sm:px-5 sm:py-4 dark:border-slate-800">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-400">
-                  Detalle de Compra
-                </p>
-                <h2 className="mt-1 text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-                  {selectedPurchase.purchase.document_number
-                    ? `${selectedPurchase.purchase.document_type || "Factura"} Nº ${selectedPurchase.purchase.document_number}`
-                    : selectedPurchase.purchase.purchase_number}
-                </h2>
-                {selectedPurchase.purchase.document_number && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    Ref. interna: {selectedPurchase.purchase.purchase_number}
-                  </p>
-                )}
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  Proveedor: {selectedPurchase.supplier?.name || "Sin proveedor"}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  Cargada por: <strong className="text-slate-700 dark:text-slate-300">{selectedPurchase.purchase.created_by ? usersById[selectedPurchase.purchase.created_by] || selectedPurchase.purchase.created_by : "Empleado"}</strong> el {new Date(selectedPurchase.purchase.created_at).toLocaleString("es-AR")}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {(() => {
-                  const photos = parseInvoicePhotos(selectedPurchase.purchase.invoice_photo_url);
-                  if (!photos.length) return null;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => openPhotoViewer(photos, 0)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-700 shadow-xs hover:bg-brand-100 active:scale-95 transition dark:border-brand-700 dark:bg-brand-950/60 dark:text-brand-300 dark:hover:bg-brand-900/60"
-                      title="Ver fotografía de la factura física adjunta"
-                    >
-                      <Camera className="h-4 w-4 text-brand-600 dark:text-brand-400" />
-                      <span>Ver factura{photos.length > 1 ? ` (${photos.length})` : ""}</span>
-                    </button>
-                  );
-                })()}
-                <IconButton
-                  icon={X}
-                  label="Cerrar detalle"
-                  onClick={() => setSelectedPurchase(null)}
-                />
-              </div>
-            </header>
-
-            <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3.5">
-              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs sm:grid-cols-4 dark:border-slate-700/80 dark:bg-slate-800/50">
-                <div>
-                  <span className="block text-slate-500 dark:text-slate-400 text-[11px]">Comprobante</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-100">
-                    {selectedPurchase.purchase.document_type || "Factura"}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-slate-500 dark:text-slate-400 text-[11px]">Número</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-100">
-                    {selectedPurchase.purchase.document_number || "S/N"}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-slate-500 dark:text-slate-400 text-[11px]">Medio de Pago</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-100">
-                    {getPaymentMethodLabel(selectedPurchase.purchase.payment_method)}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-slate-500 dark:text-slate-400 text-[11px]">Fecha</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-100">
-                    {selectedPurchase.purchase.issue_date ||
-                      new Date(selectedPurchase.purchase.created_at).toLocaleDateString("es-AR")}
-                  </span>
-                </div>
-              </div>
-
-              {/* Botón y banner destacado de factura física cargada si existe */}
-              {(() => {
-                const photos = parseInvoicePhotos(selectedPurchase.purchase.invoice_photo_url);
-                if (!photos.length) return null;
-                return (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/70 p-2.5 sm:px-3.5 dark:border-brand-800/80 dark:bg-brand-950/40">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="flex items-center -space-x-3 shrink-0">
-                        {photos.slice(0, 3).map((photo, i) => (
-                          <div
-                            key={i}
-                            className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 border-white shadow-xs bg-white cursor-pointer hover:z-10 transition dark:border-slate-900 dark:bg-slate-900"
-                            onClick={() => openPhotoViewer(photos, i)}
-                            title={`Toca para ampliar foto #${i + 1}`}
-                          >
-                            <img
-                              src={photo}
-                              alt={`Página ${i + 1}`}
-                              className="h-full w-full object-cover"
-                            />
-                            <span className="absolute bottom-0 right-0 bg-black/60 px-1 text-[9px] font-bold text-white leading-none py-0.5 rounded-tl">
-                              #{i + 1}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-brand-950 dark:text-brand-200 truncate">
-                          Factura física adjunta ({photos.length} {photos.length === 1 ? "foto" : "páginas/fotos"})
-                        </p>
-                        <p className="text-[11px] text-brand-700 dark:text-brand-400">
-                          Comprobante cargado en la compra
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => openPhotoViewer(photos, 0)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-brand-700 active:scale-95 transition dark:bg-brand-500"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>Ver {photos.length > 1 ? "todas" : "foto"}</span>
-                    </button>
-                  </div>
-                );
-              })()}
-
-              <div>
-                <h3 className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  Productos comprados ({selectedPurchase.purchase.items?.length ?? 0})
-                </h3>
-                <div className="space-y-2">
-                  {selectedPurchase.purchase.items?.map((item) => {
-                    const product = item.product ?? productsById.get(item.product_id);
-                    const salePrice = item.sale_price ?? product?.price;
-                    const isWeight = product?.sale_mode === "weight";
-                    const unitLabel = isWeight ? "g" : "u.";
-                    const displayQty = isWeight ? item.quantity * 1000 : item.quantity;
-                    const displayBonified = (item.bonified_quantity || 0) * (isWeight ? 1000 : 1);
-                    const displayReturned = (item.returned_quantity || 0) * (isWeight ? 1000 : 1);
-
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-slate-800/60"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-semibold text-slate-900 dark:text-slate-100 text-xs sm:text-sm break-words">
-                              {item.product_name_snapshot}
-                            </p>
-                            <PurchaseCostDiffBadge
-                              previousCost={product?.cost_price ?? 0}
-                              currentCost={item.unit_cost}
-                            />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span>Cant. pagada: {displayQty.toLocaleString("es-AR")} {unitLabel}</span>
-                            {item.bonified_quantity ? (
-                              <span className="inline-flex items-center gap-0.5 font-medium text-emerald-700 dark:text-emerald-400">
-                                <Gift className="h-3 w-3" /> +{displayBonified.toLocaleString("es-AR")} {unitLabel} bonificados
-                              </span>
-                            ) : null}
-                            {item.returned_quantity ? (
-                              <span className="font-medium text-amber-700 dark:text-amber-400">
-                                ({displayReturned.toLocaleString("es-AR")} {unitLabel} devueltos)
-                              </span>
-                            ) : null}
-                            <span>• Costo unit: {currency.format(item.unit_cost)}</span>
-                            {item.vat_percent ? <span>• IVA: {item.vat_percent}%</span> : null}
-                            {salePrice != null && salePrice > 0 ? (
-                              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                                • Precio venta: {currency.format(salePrice)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
-                          <span className="text-xs text-slate-500 dark:text-slate-400 sm:hidden block text-left">Subtotal ítem:</span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                            {currency.format(item.line_total)}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {selectedPurchase.purchase.notes ? (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-700/80 dark:bg-slate-800/50 dark:text-slate-300">
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">Observaciones / Historial:</span>
-                  <p className="mt-1 whitespace-pre-wrap">{selectedPurchase.purchase.notes}</p>
-                </div>
-              ) : null}
-
-              {/* Fotografías de la factura física adjunta */}
-              {(() => {
-                const photos = parseInvoicePhotos(selectedPurchase.purchase.invoice_photo_url);
-                if (!photos.length) return null;
-                return (
-                  <div className="rounded-xl border border-brand-200 bg-brand-50/60 p-3 dark:border-brand-800/80 dark:bg-brand-950/30">
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-brand-900 dark:text-brand-300">
-                        <Camera className="h-4 w-4 text-brand-600 dark:text-brand-400" />
-                        Fotografías de factura física ({photos.length} {photos.length === 1 ? "página" : "páginas"})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => openPhotoViewer(photos, 0)}
-                        className="inline-flex items-center gap-1 rounded-md bg-white border border-brand-300 px-2 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 shadow-xs dark:bg-slate-800 dark:border-brand-700 dark:text-brand-300"
-                      >
-                        <Maximize2 className="h-3 w-3" /> Ver todas ampliadas
-                      </button>
-                    </div>
-
-                    <div className={`grid gap-2 ${photos.length === 1 ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3"}`}>
-                      {photos.map((photo, i) => (
-                        <div
-                          key={i}
-                          className="relative h-32 sm:h-36 overflow-hidden rounded-lg border border-brand-200 bg-slate-100 cursor-pointer group dark:border-brand-800/60 dark:bg-slate-900"
-                          onClick={() => openPhotoViewer(photos, i)}
-                          title={`Toca para ampliar página #${i + 1}`}
-                        >
-                          <img
-                            src={photo}
-                            alt={`Factura página ${i + 1}`}
-                            className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                          />
-                          <span className="absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                            Pág. {i + 1}
-                          </span>
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <span className="rounded-lg bg-black/70 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-xs flex items-center gap-1">
-                              <Maximize2 className="h-3.5 w-3.5" /> Ampliar
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-700/80 dark:bg-slate-800/50">
-                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
-                  <span>Subtotal neto:</span>
-                  <span className="text-slate-800 dark:text-slate-200">{currency.format(selectedPurchase.purchase.subtotal)}</span>
-                </div>
-                {selectedPurchase.purchase.vat_total ? (
-                  <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
-                    <span>IVA total:</span>
-                    <span className="text-slate-800 dark:text-slate-200">{currency.format(selectedPurchase.purchase.vat_total)}</span>
-                  </div>
-                ) : null}
-                {(() => {
-                  const match = selectedPurchase.purchase.notes?.match(/IIBB(?:[^:]*):\s*\$?([0-9.,]+)/i);
-                  const iibbVal = match ? match[1] : null;
-                  if (!iibbVal) return null;
-                  return (
-                    <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
-                      <span>Percepción IIBB:</span>
-                      <span className="text-slate-800 dark:text-slate-200">${iibbVal}</span>
-                    </div>
-                  );
-                })()}
-                {(() => {
-                  const match = selectedPurchase.purchase.notes?.match(/Imp\.?\s*Agregado:\s*\$?([0-9.,]+)/i);
-                  const extraVal = match ? match[1] : null;
-                  if (!extraVal) return null;
-                  return (
-                    <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
-                      <span>Impuesto agregado:</span>
-                      <span className="text-slate-800 dark:text-slate-200">${extraVal}</span>
-                    </div>
-                  );
-                })()}
-                <div className="flex justify-between text-base font-bold text-slate-900 border-t border-slate-200 dark:border-slate-700 dark:text-slate-100 pt-1">
-                  <span>Total Compra:</span>
-                  <span className="text-brand-700 dark:text-brand-400">{currency.format(selectedPurchase.purchase.total)}</span>
-                </div>
-                {selectedPurchase.purchase.returned_total ? (
-                  <div className="flex justify-between text-xs font-semibold text-amber-800 dark:text-amber-300">
-                    <span>Total Devoluciones / Crédito:</span>
-                    <span>-{currency.format(selectedPurchase.purchase.returned_total)}</span>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-
-            <footer className="border-t border-slate-200 p-3 sm:px-5 sm:py-3 text-right dark:border-slate-800">
-              <button
-                type="button"
-                className="ui-btn-primary w-full sm:w-auto"
-                onClick={() => setSelectedPurchase(null)}
-              >
-                Cerrar
-              </button>
-            </footer>
-          </div>
-        </section>
-      ) : null}
-
-      {/* Lightbox / Visor de foto(s) de factura a pantalla completa con navegación multipágina */}
-      {photoViewerState && photoViewerState.photos.length > 0 ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-2 sm:p-6 animate-fadeIn"
-          onClick={() => setPhotoViewerState(null)}
-        >
-          <div
-            className="relative flex max-h-[94vh] w-full max-w-4xl flex-col items-center justify-center overflow-hidden rounded-2xl bg-slate-900 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header del Lightbox */}
-            <div className="flex w-full items-center justify-between border-b border-slate-800 px-4 py-2.5 text-white">
-              <div className="flex items-center gap-2">
-                <Camera className="h-4 w-4 text-brand-400" />
-                <span className="text-xs sm:text-sm font-bold">
-                  Factura de compra
-                  {photoViewerState.photos.length > 1
-                    ? ` — Página ${photoViewerState.index + 1} de ${photoViewerState.photos.length}`
-                    : ""}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <a
-                  href={photoViewerState.photos[photoViewerState.index]}
-                  download={`factura-compra-pag-${photoViewerState.index + 1}.jpg`}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-                  title="Descargar fotografía"
-                >
-                  <Download className="h-3.5 w-3.5" /> Descargar
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPhotoViewerState(null)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-                  title="Cerrar visor"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Imagen Principal y Flechas de Navegación */}
-            <div className="relative flex max-h-[calc(90vh-7rem)] w-full items-center justify-center overflow-auto p-2 sm:p-4">
-              <img
-                src={photoViewerState.photos[photoViewerState.index]}
-                alt={`Página ${photoViewerState.index + 1}`}
-                className="max-h-[70vh] w-auto max-w-full rounded-lg object-contain shadow-md"
-              />
-
-              {photoViewerState.photos.length > 1 && photoViewerState.index > 0 ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPhotoViewerState((prev) =>
-                      prev ? { ...prev, index: prev.index - 1 } : null
-                    )
-                  }
-                  className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/60 p-2 text-white hover:bg-black/90 transition shadow-lg"
-                  title="Página anterior"
-                >
-                  <ChevronLeft className="h-6 w-6" />
-                </button>
-              ) : null}
-
-              {photoViewerState.photos.length > 1 &&
-              photoViewerState.index < photoViewerState.photos.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPhotoViewerState((prev) =>
-                      prev ? { ...prev, index: prev.index + 1 } : null
-                    )
-                  }
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/60 p-2 text-white hover:bg-black/90 transition shadow-lg"
-                  title="Página siguiente"
-                >
-                  <ChevronRight className="h-6 w-6" />
-                </button>
-              ) : null}
-            </div>
-
-            {/* Selector de miniaturas en la parte inferior si hay 2 o más fotos */}
-            {photoViewerState.photos.length > 1 ? (
-              <div className="flex w-full items-center justify-center gap-2 border-t border-slate-800/80 bg-slate-950/60 p-2 overflow-x-auto">
-                {photoViewerState.photos.map((p, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() =>
-                      setPhotoViewerState((prev) => (prev ? { ...prev, index: i } : null))
-                    }
-                    className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-md border-2 transition ${
-                      i === photoViewerState.index
-                        ? "border-brand-500 ring-2 ring-brand-500/50 scale-105"
-                        : "border-slate-700 opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    <img src={p} alt={`Página ${i + 1}`} className="h-full w-full object-cover" />
-                    <span className="absolute bottom-0 right-0 bg-black/70 px-1 text-[9px] font-bold text-white leading-tight">
-                      #{i + 1}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      <PurchasePhotosModal
+        open={Boolean(photosModalTarget)}
+        purchase={photosModalTarget?.purchase ?? null}
+        supplier={photosModalTarget?.supplier ?? null}
+        canWrite={Boolean(canWrite && onUpdatePhotos)}
+        onClose={() => setPhotosModalPurchaseId(null)}
+        onUpdatePhotos={onUpdatePhotos ?? (async () => false)}
+      />
     </div>
   );
 };
-
