@@ -15,6 +15,7 @@ import {
   Receipt,
   Search,
   ShoppingBag,
+  Sparkles,
   Tag,
   Trash2,
   X,
@@ -22,6 +23,7 @@ import {
 import { handleNumericInputFocus } from "@/utils/input-helpers";
 import { DualRateAmountInput, type RateAmountMode } from "@/components/ui/DualRateAmountInput";
 import { searchAndRankProducts } from "@/utils/search";
+import { masterProductsService, type MasterProduct } from "@/services/master-products.service";
 import type { Product } from "@/types/entities";
 import { useBarcodeScanner } from "@/modules/pos/hooks/useBarcodeScanner";
 import { cn } from "@/utils/cn";
@@ -143,6 +145,8 @@ export const PurchaseCart = ({
   const [isScanning, setIsScanning] = useState(false);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
+  const [masterProductMatch, setMasterProductMatch] = useState<MasterProduct | null>(null);
+  const [isCheckingMasterCatalog, setIsCheckingMasterCatalog] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<{
     type: "success" | "error";
     message: string;
@@ -202,6 +206,39 @@ export const PurchaseCart = ({
     return searchAndRankProducts(products, searchQuery, "all", barcodesByProductId, 30);
   }, [searchQuery, products, barcodesByProductId]);
 
+  // Consulta automática al Catálogo Maestro Global cuando el código no existe en el inventario local
+  useEffect(() => {
+    const clean = searchQuery.trim();
+    if (!isDropdownOpen || searchResults.length > 0 || clean.length < 6 || !/^\d+$/.test(clean)) {
+      setMasterProductMatch(null);
+      setIsCheckingMasterCatalog(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsCheckingMasterCatalog(true);
+    const timer = window.setTimeout(() => {
+      masterProductsService
+        .getByBarcode(clean)
+        .then((found) => {
+          if (cancelled) return;
+          setMasterProductMatch(found);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setMasterProductMatch(null);
+        })
+        .finally(() => {
+          if (!cancelled) setIsCheckingMasterCatalog(false);
+        });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isDropdownOpen, searchQuery, searchResults.length]);
+
   const handleSelectProduct = (product: Product) => {
     if (disabled || !canWrite) return;
     onAddProduct?.(product, 1);
@@ -254,13 +291,21 @@ export const PurchaseCart = ({
         return;
       }
 
-      // No se encontró ningún producto con ese código de barras
+      // No se encontró ningún producto con ese código de barras en el catálogo local: consultar Catálogo Global
+      const masterFound =
+        raw.length >= 6 && /^\d+$/.test(raw)
+          ? await masterProductsService.getByBarcode(raw).catch(() => null)
+          : null;
+
+      setMasterProductMatch(masterFound);
       setNotFoundCode(raw);
       setSearchQuery(raw);
       setIsDropdownOpen(true);
       setScanFeedback({
         type: "error",
-        message: `Código "${raw}" no encontrado en el inventario`,
+        message: masterFound
+          ? `No está en tu catálogo, pero sí en el Catálogo Global: ${masterFound.name}`
+          : `Código "${raw}" no encontrado en tu catálogo ni en el Catálogo Global`,
       });
     } finally {
       setIsScanning(false);
@@ -308,11 +353,19 @@ export const PurchaseCart = ({
         return;
       }
 
-      // 3. No se encontró ningún producto
+      // 3. No se encontró ningún producto en el catálogo local: consultar Catálogo Global
+      const masterFound =
+        query.length >= 6 && /^\d+$/.test(query)
+          ? await masterProductsService.getByBarcode(query).catch(() => null)
+          : null;
+
+      setMasterProductMatch(masterFound);
       setNotFoundCode(query);
       setScanFeedback({
         type: "error",
-        message: `Código "${query}" no encontrado en el inventario`,
+        message: masterFound
+          ? `No está en tu catálogo, pero sí en el Catálogo Global: ${masterFound.name}`
+          : `Código "${query}" no encontrado en tu catálogo ni en el Catálogo Global`,
       });
       setIsDropdownOpen(true);
     } finally {
@@ -651,6 +704,54 @@ export const PurchaseCart = ({
                       );
                     })}
                   </>
+                ) : isCheckingMasterCatalog ? (
+                  <div className="p-4 text-center space-y-2 bg-white dark:bg-slate-900">
+                    <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                      <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
+                      <span>Buscando en Catálogo Global...</span>
+                    </div>
+                  </div>
+                ) : masterProductMatch ? (
+                  <div className="p-4 space-y-3 bg-amber-50/40 dark:bg-amber-950/20">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        {masterProductMatch.image_url && (
+                          <img
+                            src={masterProductMatch.image_url}
+                            alt={masterProductMatch.name}
+                            className="h-11 w-11 rounded-xl object-cover border border-amber-200 dark:border-amber-800 shrink-0 bg-white"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-900/60 dark:text-amber-200 dark:border-amber-700 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                            <Sparkles className="h-3 w-3" />
+                            Encontrado en Catálogo Global
+                          </span>
+                          <p className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                            {masterProductMatch.name}
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                            {masterProductMatch.category}
+                            {masterProductMatch.brand ? ` • ${masterProductMatch.brand}` : ""}
+                            {` • Cód: ${masterProductMatch.barcode}`}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {onOpenCreateProductModal && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleTriggerCreateNew}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-amber-600 hover:bg-amber-700 text-white shadow-xs transition cursor-pointer active:scale-95"
+                        >
+                          <PackagePlus className="h-4 w-4" />
+                          <span>Usar del Catálogo Global y agregar</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="p-4 text-center space-y-2.5 bg-white dark:bg-slate-900">
                     <p className="text-xs text-slate-700 dark:text-slate-300">

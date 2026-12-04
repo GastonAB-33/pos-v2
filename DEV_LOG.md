@@ -18,6 +18,14 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-04] - Compras: Búsqueda Automática en Catálogo Global al No Encontrar Producto
+* **Zona:** `src/modules/compras/components/PurchaseCart.tsx`
+* **Objetivo:** Permitir que en Compras a Proveedores, cuando un código de barras no exista en el inventario local, se consulte automáticamente el **Catálogo Maestro Global** (`masterProductsService.getByBarcode`) igual que en el POS.
+* **Cambios:**
+  * Se integró consulta automática (con debounce) y por escaneo/Enter al Catálogo Global cuando `searchResults` está vacío y el código tiene ≥ 6 dígitos.
+  * Si existe en el Catálogo Global, el dropdown y el feedback muestran la ficha encontrada (nombre, categoría, marca e imagen) con el botón **"Usar del Catálogo Global y agregar"**, que abre el alta de producto pre-completada con los datos globales.
+* **Próximos pasos:** Verificado con `npm run build`.
+
 ### [2026-12-04] - POS & Buscador: Tolerancia de Códigos de Barras de 12 vs 13 Dígitos (Dígito Inicial / Verificador)
 * **Zona:** `src/modules/pos/hooks/usePosSale.ts`, `src/utils/search.ts`
 * **Objetivo:** Evitar que al escanear un EAN-13 completo (ej. `7798027481102`) el POS indique que el producto no existe en el sistema cuando está guardado con 12 dígitos sin el `7` inicial o sin el dígito verificador (ej. `798027481102`).
