@@ -24,8 +24,11 @@ import {
   purchaseHeaderSchema,
   type PurchaseHeaderValues,
 } from "@/modules/compras/schemas/purchase-checkout.schema";
-import { compressImageFile } from "@/utils/image-compression";
-import { parseInvoicePhotos, serializeInvoicePhotos } from "@/modules/compras/utils/invoice-photos";
+import {
+  optimizeAndUploadInvoicePhoto,
+  parseInvoicePhotos,
+  serializeInvoicePhotos,
+} from "@/modules/compras/utils/invoice-photos";
 import { cn } from "@/utils/cn";
 
 interface PurchaseCheckoutPanelProps {
@@ -265,11 +268,8 @@ export const PurchaseCheckoutPanel = ({
       const newCompressedUrls: string[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const compressedDataUrl = await compressImageFile(file, {
-          maxDimension: 1600,
-          quality: 0.75,
-        });
-        newCompressedUrls.push(compressedDataUrl);
+        const uploadedUrl = await optimizeAndUploadInvoicePhoto(file);
+        newCompressedUrls.push(uploadedUrl);
       }
       const existing = parseInvoicePhotos(invoicePhotoUrl);
       const combined = [...existing, ...newCompressedUrls];

@@ -211,6 +211,7 @@ export const ComprasPage = () => {
     confirmPurchase,
     confirmPurchasePricing,
     confirmPurchaseReview,
+    updatePurchasePhotos,
     usersById,
     createPurchaseReturn,
     findPotentialDuplicateProducts,
@@ -411,19 +412,32 @@ export const ComprasPage = () => {
 
         {viewMode === "review" && reviewPurchaseTarget ? (
           /* ========================================================================= */
-          /* VISTA: REVISIÓN Y 2DA CONFIRMACIÓN DE COMPRA (PANTALLA COMPLETA)         */
+          /* VISTA: REVISIÓN, 2DA CONFIRMACIÓN O VER FACTURA COMPLETA                  */
           /* ========================================================================= */
-          <PurchasePricingReviewPanel
-            purchase={reviewPurchaseTarget.purchase}
-            supplier={reviewPurchaseTarget.supplier}
-            usersById={usersById}
-            disabled={isSubmitting}
-            onBack={() => {
-              setViewMode("history");
-              setReviewPurchaseTarget(null);
-            }}
-            onConfirmReview={confirmPurchaseReview}
-          />
+          (() => {
+            const livePurchase =
+              purchases.find((p) => p.id === reviewPurchaseTarget.purchase.id) ??
+              reviewPurchaseTarget.purchase;
+            const isReadOnlyView =
+              livePurchase.status !== "pending_pricing" || !canApprovePricing;
+
+            return (
+              <PurchasePricingReviewPanel
+                purchase={livePurchase}
+                supplier={reviewPurchaseTarget.supplier}
+                usersById={usersById}
+                disabled={isSubmitting}
+                readOnly={isReadOnlyView}
+                canUploadPhotos={canWritePurchases}
+                onBack={() => {
+                  setViewMode("history");
+                  setReviewPurchaseTarget(null);
+                }}
+                onConfirmReview={confirmPurchaseReview}
+                onUpdatePhotos={updatePurchasePhotos}
+              />
+            );
+          })()
         ) : viewMode === "history" ? (
           /* ========================================================================= */
           /* VISTA: HISTORIAL DE COMPRAS                                              */
@@ -495,6 +509,7 @@ export const ComprasPage = () => {
                     setReviewPurchaseTarget({ purchase, supplier });
                     setViewMode("review");
                   }}
+                  onUpdatePhotos={updatePurchasePhotos}
                   usersById={usersById}
                 />
               )}

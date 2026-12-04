@@ -1806,6 +1806,51 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
     }
   };
 
+  const updatePurchasePhotos = async (
+    purchaseId: string,
+    nextPhotoUrl: string | null
+  ): Promise<boolean> => {
+    if (!tenantId) return false;
+    try {
+      await purchasesService.update(tenantId, purchaseId, {
+        invoice_photo_url: nextPhotoUrl,
+      });
+
+      setPurchases((prev) =>
+        prev.map((p) =>
+          p.id === purchaseId
+            ? {
+                ...p,
+                invoice_photo_url: nextPhotoUrl,
+              }
+            : p
+        )
+      );
+
+      await auditService.createSafe(tenantId, {
+        user_id: userId,
+        module: "compras",
+        action: "update_invoice_photos",
+        entity_type: "purchase",
+        entity_id: purchaseId,
+        description: `Fotografías de factura actualizadas para compra ${purchaseId}`,
+        metadata: { has_photos: Boolean(nextPhotoUrl) },
+      });
+
+      setFeedback({
+        type: "success",
+        message: "Fotografías de la factura actualizadas.",
+      });
+      return true;
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "No se pudieron actualizar las fotografías de la factura.",
+      });
+      return false;
+    }
+  };
+
   return {
     products: filteredProducts,
     allProducts: products,
@@ -1842,6 +1887,7 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
     confirmPurchase,
     confirmPurchasePricing,
     confirmPurchaseReview,
+    updatePurchasePhotos,
     usersById,
     createPurchaseReturn,
     findPotentialDuplicateProducts,
