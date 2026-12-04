@@ -247,6 +247,13 @@ export const PurchaseCart = ({
         }
       }
 
+      // Fallback: si el buscador inteligente encuentra una coincidencia única/exacta parcial, agregarla
+      const fallbackMatches = searchAndRankProducts(products, raw, "all", barcodesByProductId, 2);
+      if (fallbackMatches.length === 1) {
+        handleSelectProduct(fallbackMatches[0]);
+        return;
+      }
+
       // No se encontró ningún producto con ese código de barras
       setNotFoundCode(raw);
       setSearchQuery(raw);
@@ -523,7 +530,6 @@ export const PurchaseCart = ({
                 autoCapitalize="off"
                 spellCheck={false}
                 data-lpignore="true"
-                data-scanner-capture="true"
                 value={searchQuery}
                 disabled={disabled || !canWrite}
                 placeholder="Buscar o escanear código (F2 / Enter)..."

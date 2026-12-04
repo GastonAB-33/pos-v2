@@ -1558,26 +1558,48 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
 
     const barcode = normalizeBarcode(rawBarcode);
     if (!barcode) return { ok: false, error: "Ingresa un código de barras" };
+    const numericBarcode = barcode.replace(/^0+/, "");
 
-    const barcodeRow =
+    let barcodeRow =
       productBarcodes.find(
         (row) => normalizeBarcode(row.barcode) === barcode && row.is_primary
       ) ?? productBarcodes.find((row) => normalizeBarcode(row.barcode) === barcode);
+
+    if (!barcodeRow && numericBarcode) {
+      barcodeRow = productBarcodes.find(
+        (row) => normalizeBarcode(row.barcode).replace(/^0+/, "") === numericBarcode
+      );
+    }
 
     let product = barcodeRow
       ? products.find((candidate) => candidate.id === barcodeRow.product_id) ?? null
       : products.find((candidate) => Boolean(candidate.code) && normalizeBarcode(candidate.code) === barcode) ?? null;
 
-    if (!product) {
-      // Coincidencia quitando ceros a la izquierda (ej: 0045 -> 45)
-      const numericBarcode = barcode.replace(/^0+/, "");
-      if (numericBarcode) {
-        product =
-          products.find(
-            (p) =>
-              Boolean(p.code) &&
-              normalizeBarcode(p.code).replace(/^0+/, "") === numericBarcode
-          ) ?? null;
+    if (!product && numericBarcode) {
+      // Coincidencia quitando ceros a la izquierda en código de producto (ej: 0045 -> 45)
+      product =
+        products.find(
+          (p) =>
+            Boolean(p.code) &&
+            normalizeBarcode(p.code).replace(/^0+/, "") === numericBarcode
+        ) ?? null;
+    }
+
+    // Coincidencia única por prefijo/sufijo si el lector omitió el primer dígito o el dígito verificador
+    if (!product && barcode.length >= 8 && /^\d+$/.test(barcode)) {
+      const partialMatches = products.filter((p) => {
+        if (!p.is_active) return false;
+        const pBarcodes = productBarcodes
+          .filter((b) => b.product_id === p.id)
+          .map((b) => normalizeBarcode(b.barcode));
+        const pCode = p.code ? normalizeBarcode(p.code) : "";
+        const allCodes = [...pBarcodes, ...(pCode ? [pCode] : [])];
+        return allCodes.some(
+          (c) => c.startsWith(barcode) || c.endsWith(barcode) || c.includes(barcode)
+        );
+      });
+      if (partialMatches.length === 1) {
+        product = partialMatches[0];
       }
     }
 

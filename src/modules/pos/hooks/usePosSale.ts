@@ -2221,15 +2221,44 @@ export const usePosSale = (tenantId: string | null) => {
       }
 
       // 3. Fallback: coincidencia por código de producto directo (exacto o quitando ceros a la izquierda)
-      return (
+      const directCodeMatch =
         products.find((product) => {
           if (!product.code) return false;
           const normCode = normalizeBarcodeValue(product.code as string);
           if (normCode === normalizedBarcode) return true;
           if (strippedBarcode && normCode.replace(/^0+/, "") === strippedBarcode) return true;
           return false;
-        }) ?? null
-      );
+        }) ?? null;
+
+      if (directCodeMatch) return directCodeMatch;
+
+      // 4. Fallback inteligente para códigos numéricos largos (≥ 8 dígitos) con discrepancia de dígito inicial (ej. 7 vs 779) o verificador
+      if (normalizedBarcode.length >= 8 && /^\d+$/.test(normalizedBarcode)) {
+        const partialMatches = products.filter((product) => {
+          if (!product.is_active) return false;
+          const candidates = [
+            ...productBarcodes
+              .filter((row) => row.product_id === product.id)
+              .map((row) => normalizeBarcodeValue(row.barcode)),
+            ...(primaryBarcodes[product.id] ? [normalizeBarcodeValue(primaryBarcodes[product.id])] : []),
+            ...(product.code ? [normalizeBarcodeValue(product.code as string)] : []),
+          ].filter((c) => c.length >= 8 && /^\d+$/.test(c));
+
+          return candidates.some(
+            (c) =>
+              normalizedBarcode.startsWith(c) ||
+              normalizedBarcode.endsWith(c) ||
+              c.startsWith(normalizedBarcode) ||
+              c.endsWith(normalizedBarcode)
+          );
+        });
+
+        if (partialMatches.length === 1) {
+          return partialMatches[0];
+        }
+      }
+
+      return null;
     },
     [productBarcodes, primaryBarcodes, products]
   );

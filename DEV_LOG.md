@@ -18,6 +18,23 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-04] - POS & Buscador: Tolerancia de Códigos de Barras de 12 vs 13 Dígitos (Dígito Inicial / Verificador)
+* **Zona:** `src/modules/pos/hooks/usePosSale.ts`, `src/utils/search.ts`
+* **Objetivo:** Evitar que al escanear un EAN-13 completo (ej. `7798027481102`) el POS indique que el producto no existe en el sistema cuando está guardado con 12 dígitos sin el `7` inicial o sin el dígito verificador (ej. `798027481102`).
+* **Cambios:**
+  * En `findProductByUnitBarcode` (`usePosSale.ts`) se agregó un fallback para códigos numéricos de ≥ 8 dígitos que busca una coincidencia única por prefijo o sufijo (`startsWith` / `endsWith`) contra los códigos de barras y `code` del catálogo activo.
+  * En `matchesProductSearch` (`search.ts`) se habilitó la coincidencia bidireccional por prefijo/sufijo para códigos numéricos largos (≥ 8 dígitos) tanto en `code` como en `barcodes`.
+* **Próximos pasos:** Verificado con `npm run build`.
+
+### [2026-12-04] - Compras: Fix Buscador y Escaneo de Códigos de Barras (Captura Duplicada y Códigos Parciales/Ceros)
+* **Zona:** `src/modules/compras/components/PurchaseCart.tsx`, `src/modules/compras/hooks/usePurchasesModule.ts`, `src/utils/search.ts`
+* **Objetivo:** Evitar que al buscar o escanear un producto en Compras el buscador lo muestre y luego salte a "Crear nuevo con este código", y unificar la tolerancia de códigos con el POS.
+* **Cambios:**
+  * Se quitó `data-scanner-capture="true"` del `<input>` de búsqueda en `PurchaseCart.tsx` para evitar que `useBarcodeScanner` intercepte en fase de captura el `Enter` del buscador e ignore los `searchResults` visibles.
+  * En `addProductByBarcode` (`usePurchasesModule.ts`) se agregó coincidencia sin ceros a la izquierda sobre `productBarcodes` (antes solo aplicaba a `product.code`) y coincidencia única por prefijo/sufijo/inclusión para códigos numéricos largos (≥ 8 dígitos, ej. lecturas de 12 dígitos sin dígito inicial/verificador).
+  * En `matchesProductSearch` (`search.ts`) se habilitó coincidencia por inclusión (`b.includes(compactQuery)`) para consultas numéricas de 6 o más dígitos.
+* **Próximos pasos:** Verificado con `npm run build`.
+
 ### [2026-12-03] - Blindaje de Sesiones Cerradas en Caja, POS y Revisión de Compras
 * **Zona:** `src/services/cash.service.ts`, `src/modules/compras/hooks/usePurchasesModule.ts`, `src/modules/pos/hooks/usePosSale.ts`
 * **Objetivo:** Prevenir descuadres entre turnos (Turno Mañana / Turno Noche) causados por inyección de movimientos sobre sesiones ya cerradas y por diferencias al editar totales en la segunda confirmación de compras.
