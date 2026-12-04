@@ -24,7 +24,7 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 * **Cambios:**
   * Se eliminó el modal emergente de Detalle en `PurchasesHistoryTable.tsx` y se reemplazó por el botón **Ver**, que abre `PurchasePricingReviewPanel.tsx` en modo `readOnly` cuando la compra está confirmada (sin permitir editar precios ni cantidades) o editable si está en `pending_pricing`.
   * Se agregó el botón **Fotos / Subir foto** al lado de **Ver** (desktop y móvil) y dentro de `PurchasePricingReviewPanel.tsx`, conectado a `PurchasePhotosModal.tsx` y `updatePurchasePhotos` en `usePurchasesModule.ts` para adjuntar/quitar fotos en cualquier momento.
-  * Se creó `InvoicePhotoLightbox.tsx` con controles de zoom (`+`, `-`, rueda del mouse, doble clic), arrastre/paneo, rotación de 90° y navegación entre páginas.
+  * Se creó `PurchasePhotosModal.tsx` (separando `Sacar foto` con `capture="environment"` para abrir la cámara trasera en móviles y `Galería` para subir desde archivos/Google Fotos) y `InvoicePhotoLightbox.tsx` con zoom, paneo y rotación.
   * Se creó `optimizeAndUploadInvoicePhoto` (`invoice-photos.ts`): comprime a **WebP** (máx. 1800px, calidad 0.78, ~90-180 KB) y sube a **Cloudflare R2** en la carpeta `comprobantes`, guardando solo la URL en base de datos.
 * **Próximos pasos:** Verificado con `npm run build`.
 
