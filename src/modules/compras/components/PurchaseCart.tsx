@@ -565,8 +565,8 @@ export const PurchaseCart = ({
         </div>
 
         {/* Buscador y Escáner Inline + Botón Nuevo Producto */}
-        <div className="flex flex-1 items-center justify-start lg:justify-end gap-2.5 max-w-xl w-full">
-          <div className="relative flex-1 max-w-md w-full">
+        <div className="flex flex-wrap sm:flex-nowrap flex-1 items-center justify-start lg:justify-end gap-2 max-w-xl w-full">
+          <div className="relative min-w-[160px] flex-1">
             <div className="relative flex items-center h-10 w-full">
               <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center text-slate-400 dark:text-slate-400 z-10">
                 {isScanning ? (
@@ -1349,7 +1349,7 @@ export const PurchaseCart = ({
 
             <div className="flex flex-col gap-2">
               {/* 1. IVA */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900/90 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900/90 shadow-2xs">
                 <div className="flex items-center gap-2">
                   <span
                     className="flex items-center justify-center rounded bg-blue-50 dark:bg-blue-950/60 p-1 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-900/50"
@@ -1426,8 +1426,8 @@ export const PurchaseCart = ({
               />
 
               {/* 3. Impuesto Agregado (por monto fijo) */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900/90 shadow-2xs">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900/90 shadow-2xs">
+                <div className="flex items-center gap-2 min-w-0">
                   <span
                     className="flex items-center justify-center rounded bg-purple-50 dark:bg-purple-950/60 p-1 text-purple-700 dark:text-purple-400 border border-purple-200 dark:border-purple-900/50"
                     title="Impuesto por monto fijo"
@@ -1470,7 +1470,7 @@ export const PurchaseCart = ({
                       onBlur={() => setExtraTaxDraft(null)}
                       disabled={disabled || !canWrite}
                       placeholder="0.00"
-                      className="w-24 sm:w-28 rounded border border-slate-300 bg-white px-2 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-900 transition focus:border-purple-500 focus:outline-none dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"
+                      className="w-20 sm:w-28 rounded border border-slate-300 bg-white px-2 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-900 transition focus:border-purple-500 focus:outline-none dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"
                     />
                   </div>
                 </div>

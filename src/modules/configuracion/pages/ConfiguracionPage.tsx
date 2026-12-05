@@ -1679,6 +1679,19 @@ export const ConfiguracionPage = ({ scope = "all" }: ConfiguracionPageProps) => 
                 <input type="checkbox" className="h-4 w-4 rounded text-blue-600 focus:ring-blue-500" checked={draft.stock.allow_negative_stock} onChange={(event) => updateSection("stock", { allow_negative_stock: event.target.checked })} disabled={!canWriteConfiguracion} />
                 <span>Permitir stock bajo cero</span>
               </label>
+
+              <label className="flex items-center gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 text-sm font-medium text-slate-800 shadow-2xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 transition sm:col-span-2">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded text-blue-600 focus:ring-blue-500"
+                  checked={draft.stock.notify_price_changes_from_catalog !== false}
+                  onChange={(event) =>
+                    updateSection("stock", { notify_price_changes_from_catalog: event.target.checked })
+                  }
+                  disabled={!canWriteConfiguracion}
+                />
+                <span>Avisar en barra superior (etiquetas) cuando se edita un precio desde Productos o Consulta Rápida</span>
+              </label>
             </div>
 
             {/* MODALIDAD DE CONFIRMACIÓN DE COMPRAS */}

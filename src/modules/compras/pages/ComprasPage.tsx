@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PagePlaceholder } from "@/components/ui/PagePlaceholder";
 import { LoadingState } from "@/components/ui/UiStates";
 import { IconButton } from "@/components/ui/IconButton";
-import { ArrowLeft, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, ClipboardList, Clock, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useAuthStore } from "@/features/auth/store/auth.store";
 import { usePermissions } from "@/features/auth/hooks/usePermissions";
 import { useTenant } from "@/features/tenant/hooks/useTenant";
@@ -12,6 +12,10 @@ import { PurchaseProductSelectModal } from "@/modules/compras/components/Purchas
 import { PurchasesHistoryTable } from "@/modules/compras/components/PurchasesHistoryTable";
 import { PurchaseReturnModal } from "@/modules/compras/components/PurchaseReturnModal";
 import { PurchasePricingConfirmationModal } from "@/modules/compras/components/PurchasePricingConfirmationModal";
+import { SupplierReorderModal } from "@/modules/compras/components/SupplierReorderModal";
+import { PendingPurchaseOrdersModal } from "@/modules/compras/components/PendingPurchaseOrdersModal";
+import { PurchaseOrderReceiveModal } from "@/modules/compras/components/PurchaseOrderReceiveModal";
+import { purchaseOrdersService } from "@/services/purchases.service";
 import { PurchasePricingReviewPanel } from "@/modules/compras/components/PurchasePricingReviewPanel";
 import { PurchasePaymentModal } from "@/modules/compras/components/PurchasePaymentModal";
 import { usePurchasesModule } from "@/modules/compras/hooks/usePurchasesModule";
@@ -24,7 +28,7 @@ import type {
   PurchasePaymentValues,
 } from "@/modules/compras/schemas/purchase-checkout.schema";
 import type { SupplierFormValues } from "@/modules/proveedores/schemas/supplier-form.schema";
-import type { Product, Purchase, Supplier } from "@/types/entities";
+import type { Product, Purchase, PurchaseOrder, PurchaseOrderItem, Supplier } from "@/types/entities";
 
 interface DuplicateReviewState {
   values: ProductFormModalValues;
@@ -162,6 +166,13 @@ export const ComprasPage = () => {
     initialValues?: Partial<ProductFormModalValues> | null;
   }>({});
   const [preferredSupplierId, setPreferredSupplierId] = useState<string>();
+  const [reorderModalState, setReorderModalState] = useState<{
+    open: boolean;
+    supplierId?: string | null;
+  }>({ open: false });
+  const [pendingOrders, setPendingOrders] = useState<PurchaseOrder[]>([]);
+  const [isPendingOrdersModalOpen, setIsPendingOrdersModalOpen] = useState(false);
+  const [receiveOrderTarget, setReceiveOrderTarget] = useState<PurchaseOrder | null>(null);
   const [duplicateReview, setDuplicateReview] = useState<DuplicateReviewState | null>(null);
   const [returnToProductSelectAfterCreate, setReturnToProductSelectAfterCreate] = useState(false);
   const [returnModalTarget, setReturnModalTarget] = useState<{
@@ -229,6 +240,73 @@ export const ComprasPage = () => {
   } = usePurchasesModule(tenantId, user?.id ?? null);
   const toast = useToast();
   const [backgroundSavingProduct, setBackgroundSavingProduct] = useState<string | null>(null);
+
+  const loadPendingOrders = useCallback(async () => {
+    if (!tenantId) {
+      setPendingOrders([]);
+      return;
+    }
+    try {
+      const orders = await purchaseOrdersService.getPendingByTenant(tenantId);
+      setPendingOrders(orders);
+    } catch {
+      // ignore if table not migrated yet
+    }
+  }, [tenantId]);
+
+  useEffect(() => {
+    void loadPendingOrders();
+  }, [loadPendingOrders]);
+
+  const handleSavePurchaseOrder = async (payload: {
+    supplierId: string;
+    supplierName: string;
+    items: PurchaseOrderItem[];
+  }) => {
+    if (!tenantId) return;
+    const orderNumber = `PED-${Date.now().toString().slice(-6)}`;
+    const created = await purchaseOrdersService.create(tenantId, {
+      supplier_id: payload.supplierId,
+      supplier_name_snapshot: payload.supplierName,
+      order_number: orderNumber,
+      status: "pending",
+      items: payload.items,
+      notes: null,
+      created_by: user?.id ?? null,
+    });
+    setPendingOrders((prev) => [created, ...prev]);
+    toast.success(`Pedido ${orderNumber} guardado para ${payload.supplierName}.`);
+  };
+
+  const handleReceiveOrderToCart = async (
+    order: PurchaseOrder,
+    receivedItems: Array<{ item: PurchaseOrderItem; receivedQuantity: number }>
+  ) => {
+    if (!tenantId) return;
+    const productsById = new Map(allProducts.map((p) => [p.id, p]));
+    let addedCount = 0;
+    for (const { item, receivedQuantity } of receivedItems) {
+      const product = productsById.get(item.product_id);
+      if (product) {
+        addProductToCart(product, receivedQuantity, item.estimated_unit_cost);
+        addedCount += 1;
+      }
+    }
+    await purchaseOrdersService.update(tenantId, order.id, { status: "received" });
+    setPendingOrders((prev) => prev.filter((o) => o.id !== order.id));
+    setPreferredSupplierId(order.supplier_id);
+    setViewMode("create");
+    toast.success(
+      `Pedido ${order.order_number} cargado al carrito (${addedCount} productos). Completá los datos de la factura para confirmar.`
+    );
+  };
+
+  const handleCancelPendingOrder = async (order: PurchaseOrder) => {
+    if (!tenantId) return;
+    await purchaseOrdersService.update(tenantId, order.id, { status: "cancelled" });
+    setPendingOrders((prev) => prev.filter((o) => o.id !== order.id));
+    toast.success(`Pedido ${order.order_number} anulado.`);
+  };
 
   const historyRows = purchases.map((purchase) => ({
     purchase,
@@ -459,6 +537,33 @@ export const ComprasPage = () => {
               <div className="workspace-toolbar__actions">
                 <button
                   type="button"
+                  onClick={() => setIsPendingOrdersModalOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-slate-200/90 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
+                  disabled={isSubmitting}
+                >
+                  <Clock aria-hidden="true" className="h-4 w-4 text-amber-500" />
+                  <span>Pedidos pendientes</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      pendingOrders.length > 0
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
+                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                    }`}
+                  >
+                    {pendingOrders.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReorderModalState({ open: true })}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
+                  disabled={isSubmitting || !canWritePurchases}
+                >
+                  <ClipboardList aria-hidden="true" className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  Armar pedido
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     clearFeedback();
                     setViewMode("create");
@@ -475,6 +580,7 @@ export const ComprasPage = () => {
                   onClick={() => {
                     clearFeedback();
                     void reload(true);
+                    void loadPendingOrders();
                   }}
                   loading={isLoading || isBackgroundRefreshing}
                   disabled={isSubmitting}
@@ -521,35 +627,51 @@ export const ComprasPage = () => {
           /* ========================================================================= */
           <div className="space-y-3 w-full max-w-full overflow-x-hidden">
             {/* 1. Barra superior: Nueva Compra (minimalista) */}
-            <section className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center gap-2.5">
+            <section className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={() => setViewMode("history")}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   title="Volver al historial de compras"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>Volver</span>
                 </button>
-                <div className="h-4 w-px bg-slate-200 dark:bg-slate-800" />
-                <h1 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
+                <h1 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                   Nueva compra
                 </h1>
               </div>
 
-              {cart.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={clearCart}
-                  disabled={isSubmitting || !canWritePurchases}
-                  className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100 transition active:scale-95 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-900/60"
-                  title="Vaciar lista de productos"
+                  onClick={() =>
+                    setReorderModalState({
+                      open: true,
+                      supplierId: preferredSupplierId || null,
+                    })
+                  }
+                  disabled={isSubmitting || suppliers.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 transition active:scale-95 disabled:opacity-50 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60 cursor-pointer"
+                  title="Ver productos que comprás a un proveedor priorizados por falta de stock"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Vaciar lista</span>
+                  <span>Sugerir pedido</span>
                 </button>
-              )}
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearCart}
+                    disabled={isSubmitting || !canWritePurchases}
+                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100 transition active:scale-95 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-900/60"
+                    title="Vaciar lista de productos"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Vaciar lista</span>
+                  </button>
+                )}
+              </div>
             </section>
 
             {/* 2. Panel de Datos de Compra y Factura */}
@@ -571,6 +693,9 @@ export const ComprasPage = () => {
                 setIsSupplierModalOpen(true);
               }}
               onEditSupplier={handleEditSupplier}
+              onOpenReorderModal={(supplier) =>
+                setReorderModalState({ open: true, supplierId: supplier.id })
+              }
               onSubmit={handleProceedToPayment}
             />
 
@@ -764,6 +889,37 @@ export const ComprasPage = () => {
         errorMessage={feedback?.type === "error" ? feedback.message : null}
         onClose={() => setIsPaymentModalOpen(false)}
         onConfirm={handleFinalPaymentConfirm}
+      />
+
+      {/* Modal 7: Asistente minimalista de Pedido / Reposición por Proveedor */}
+      <SupplierReorderModal
+        open={reorderModalState.open}
+        tenantId={tenantId}
+        suppliers={suppliers}
+        initialSupplierId={reorderModalState.supplierId}
+        products={allProducts}
+        pendingOrders={pendingOrders}
+        canWrite={canWritePurchases}
+        onClose={() => setReorderModalState({ open: false })}
+        onSaveOrder={handleSavePurchaseOrder}
+      />
+
+      {/* Modal 8: Lista de pedidos pendientes */}
+      <PendingPurchaseOrdersModal
+        open={isPendingOrdersModalOpen}
+        orders={pendingOrders}
+        onClose={() => setIsPendingOrdersModalOpen(false)}
+        onSelectOrder={(order) => setReceiveOrderTarget(order)}
+      />
+
+      {/* Modal 9: Controlar y recibir pedido guardado */}
+      <PurchaseOrderReceiveModal
+        open={Boolean(receiveOrderTarget)}
+        order={receiveOrderTarget}
+        canWrite={canWritePurchases}
+        onClose={() => setReceiveOrderTarget(null)}
+        onReceiveToCart={handleReceiveOrderToCart}
+        onCancelOrder={handleCancelPendingOrder}
       />
     </PagePlaceholder>
   );

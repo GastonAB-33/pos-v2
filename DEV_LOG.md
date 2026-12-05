@@ -18,6 +18,28 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-04] - Pedidos Guardados a Proveedores y Control de Recepción (Compras)
+* **Zona:** `docs/sql/042_purchase_orders_schema.sql`, `src/lib/database/tables.ts`, `src/types/entities/mvp.entities.ts`, `src/services/mock/mock-db.ts`, `src/services/purchases.service.ts`, `src/modules/compras/components/SupplierReorderModal.tsx`, `src/modules/compras/components/PurchaseOrderReceiveModal.tsx`, `src/modules/compras/pages/ComprasPage.tsx`
+* **Objetivo:** Permitir consultar y guardar pedidos a proveedores directamente desde la vista principal de Compras (consultando todo el historial del proveedor en Supabase sin límite de las últimas 100 compras globales), y luego controlar lo pedido vs. lo recibido cuando llega la mercadería para cargarlo al carrito.
+* **Cambios:**
+  * Se agregó la tabla `purchase_orders` (`042_purchase_orders_schema.sql`), sus tipos (`PurchaseOrder`, `PurchaseOrderItem`), registro en `tables.ts`/`mock-db.ts` y `purchaseOrdersService` + `purchasesService.getBySupplierId` en `purchases.service.ts`.
+  * Se actualizó `SupplierReorderModal.tsx` para consultar directamente las compras del proveedor en Supabase y guardar el pedido con **"Guardar pedido"** (además de Copiar pedido / WhatsApp).
+  * Se creó `PurchaseOrderReceiveModal.tsx` para comparar cantidades pedidas vs. recibidas (`Pediste` vs `Llegó`) y cargarlas al carrito de compra.
+  * Se agregó el botón **"Armar pedido"**, el botón con contador **"Pedidos pendientes (N)"** que abre `PendingPurchaseOrdersModal.tsx`, y en `SupplierReorderModal.tsx` se quitó la preselección automática de proveedor y se sumó aviso visual ("Ya pedido") cuando un producto ya figura en un pedido pendiente.
+  * Se corrigió el texto literal `$` en el filtro **"Pendiente precios"** de `PurchasesHistoryTable.tsx` (`Pendiente precios (N)`).
+  * Se optimizó la consulta histórica de productos por proveedor creando la RPC `get_supplier_reorder_products` (`docs/sql/044_supplier_reorder_products_rpc.sql`) que devuelve 1 fila por producto (`DISTINCT ON (product_id)`) con fallback liviano a 50 compras en `purchases.service.ts` para minimizar el egress de Supabase.
+  * Se corrigió el diseño responsive móvil en `PurchaseOrderReceiveModal.tsx`, `SupplierReorderModal.tsx`, `PurchaseCheckoutPanel.tsx`, `PurchaseCart.tsx` y `ComprasPage.tsx` (apilado vertical en filas de ítems, tarjetas de proveedor, barra superior, impuestos y buscador).
+* **Pendiente:** Ejecutar `docs/sql/042_purchase_orders_schema.sql` y `docs/sql/044_supplier_reorder_products_rpc.sql` en Supabase SQL Editor.
+
+### [2026-12-04] - Alertas de Precios Actualizados para Etiquetado en Góndola (Compras + Catálogo/Consulta Rápida)
+* **Zona:** `docs/sql/043_price_update_alerts.sql`, `src/services/price-update-alerts.service.ts`, `src/components/layout/Topbar.tsx`, `src/components/layout/PriceUpdateAlertsModal.tsx`, `src/modules/compras/hooks/usePurchasesModule.ts`, `src/modules/productos/hooks/useProductsCrud.ts`, `src/modules/configuracion/pages/ConfiguracionPage.tsx`, `src/types/entities/`, `src/lib/database/tables.ts`, `src/services/mock/mock-db.ts`, `src/services/settings.service.ts`
+* **Objetivo:** Notificar en la barra superior (al lado de Alertas de Stock) cuando se modifican precios de venta tras confirmar una compra o editar precios manualmente, mostrando miniatura del producto y permitiendo al empleado confirmar cuando actualizó las etiquetas.
+* **Cambios:**
+  * Se creó la tabla multi-tenant `price_update_alerts` (`043_price_update_alerts.sql`) y el servicio `priceUpdateAlertsService` (desduplicación por `product_id` pendiente, confirmación individual o masiva con `acknowledged_by`/`acknowledged_at`).
+  * Se integró el disparo automático al confirmar precios en Compras (`confirmPurchase` directa y `confirmPurchaseReview` en 2da confirmación) y en ediciones manuales desde Catálogo / Consulta Rápida (`useProductsCrud.ts`), configurable desde **Configuración → Stock** (`notify_price_changes_from_catalog`).
+  * Se agregó en `Topbar.tsx` el botón con ícono de etiqueta (`Tag`) y contador de pendientes, que abre `PriceUpdateAlertsModal.tsx` con foto miniatura del producto, código de barras, precio anterior → nuevo, botón **Ya actualicé**, **Confirmar todos** e **Imprimir PDF**.
+* **Próximos pasos:** Ejecutar `docs/sql/043_price_update_alerts.sql` en Supabase SQL Editor. Verificado con `npm run build`.
+
 ### [2026-12-04] - Compras: Vista Completa "Ver" (Sin Modal Detalle), Gestión de Fotos en Cualquier Momento, Zoom y Optimización R2 WebP
 * **Zona:** `src/modules/compras/` (`PurchasesHistoryTable.tsx`, `PurchasePricingReviewPanel.tsx`, `PurchasePhotosModal.tsx`, `InvoicePhotoLightbox.tsx`, `PurchaseCheckoutPanel.tsx`, `usePurchasesModule.ts`, `ComprasPage.tsx`, `invoice-photos.ts`)
 * **Objetivo:** Reemplazar el modal emergente de Detalle por una vista completa de factura (`Ver`, solo lectura si está confirmada), permitir subir/ver fotos de facturas en cualquier momento desde la lista o desde la vista interna, sumar visor con zoom/rotación y optimizar imágenes en Cloudflare R2.
@@ -486,6 +508,14 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
     * **Chip de Filtro Activo:** Cuando el filtro está activo, se muestra el chip correspondiente con botón de remoción rápida.
     * **Contador de Filtros:** Se actualizó `activeAdvancedFiltersCount` para contabilizar la modalidad seleccionada.
 * **Próximos pasos:** Ninguno pendiente; verificado con `npm run build` sin errores de compilación ni tipos.
+
+### [2026-12-04] - Asistente Minimalista de Pedido / Reposición por Proveedor (`SupplierReorderModal`)
+* **Zona:** `src/modules/compras/components/SupplierReorderModal.tsx`, `src/modules/compras/components/PurchaseCheckoutPanel.tsx`, `src/modules/compras/pages/ComprasPage.tsx`
+* **Objetivo:** Facilitar a los empleados el armado de pedidos por proveedor listando los productos comprados habitualmente a ese proveedor priorizados por `Sin stock` y `Stock bajo` según su stock mínimo/máximo.
+* **Cambios:**
+  * **`SupplierReorderModal.tsx`:** Modal minimalista bajo demanda que consulta ítems de compras previas del proveedor, calcula estado (`Sin stock` / `Stock bajo` / `OK`) y cantidad sugerida, filtra por `Solo faltantes` / `Todos`, y permite copiar/enviar por WhatsApp el pedido o cargar los seleccionados al carrito de Compras.
+  * **`PurchaseCheckoutPanel.tsx` & `ComprasPage.tsx`:** Botón `Sugerir pedido` tanto al seleccionar un proveedor como en la barra de Nueva Compra.
+* **Próximos pasos:** Verificado con `npm run build`; listo para commit/push.
 
 ### [2026-12-03] - Columna Proveedor y Detalle Completo de Compra en Movimientos de Caja Diaria
 * **Zona:** `src/modules/caja/store/cash.store.ts`, `src/modules/caja/hooks/useCashModule.ts`, `src/modules/caja/components/CashMovementsTable.tsx`, `src/modules/caja/pages/CajaPage.tsx`, `src/modules/compras/components/PurchaseDetailModal.tsx`

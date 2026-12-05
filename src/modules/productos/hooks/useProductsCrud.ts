@@ -3,6 +3,8 @@ import { z } from "zod";
 import { auditService } from "@/services/audit.service";
 import { priceListsService } from "@/services/price-lists.service";
 import { productsService } from "@/services/products.service";
+import { settingsService } from "@/services/settings.service";
+import { priceUpdateAlertsService } from "@/services/price-update-alerts.service";
 import { useProductsStore } from "@/features/products/store/products.store";
 import type { Product } from "@/types/entities";
 import { downloadCsv } from "@/utils/csv";
@@ -612,6 +614,28 @@ export const useProductsCrud = (tenantId: string | null, userId: string | null) 
 
       upsertProductInState(updated ?? optimisticUpdated);
 
+      const finalNewPrice = Number((updated ?? optimisticUpdated).price ?? 0);
+      if (finalNewPrice > 0 && Math.abs(finalNewPrice - Number(existing.price ?? 0)) >= 0.01) {
+        void settingsService.getByTenant(tenantId).then((tenantSettings) => {
+          if (tenantSettings?.stock?.notify_price_changes_from_catalog !== false) {
+            void priceUpdateAlertsService.recordPriceChanges(
+              tenantId,
+              [
+                {
+                  productId,
+                  productName: (updated ?? optimisticUpdated).name,
+                  barcode: values.codigoBarras?.trim() || (updated ?? optimisticUpdated).code || null,
+                  imageUrl: nextImageUrl ?? null,
+                  previousPrice: Number(existing.price ?? 0),
+                  newPrice: finalNewPrice,
+                },
+              ],
+              { sourceType: "manual", approvedBy: userId }
+            );
+          }
+        }).catch(() => {});
+      }
+
       if (previousImageUrl && previousImageUrl !== nextImageUrl) {
         void productsService.deleteProductImageByUrl(previousImageUrl).catch(() => undefined);
       }
@@ -706,6 +730,31 @@ export const useProductsCrud = (tenantId: string | null, userId: string | null) 
       };
       const finalProduct = updated ?? optimistic;
       upsertProductInState(finalProduct);
+
+      if (pricing.finalPrice > 0 && Math.abs(pricing.finalPrice - Number(existing.price ?? 0)) >= 0.01) {
+        void settingsService.getByTenant(tenantId).then((tenantSettings) => {
+          if (tenantSettings?.stock?.notify_price_changes_from_catalog !== false) {
+            void priceUpdateAlertsService.recordPriceChanges(
+              tenantId,
+              [
+                {
+                  productId,
+                  productName: existing.name,
+                  barcode:
+                    useProductsStore.getState().allBarcodes.find((b) => b.product_id === productId)
+                      ?.barcode ??
+                    existing.code ??
+                    null,
+                  imageUrl: existing.image_url ?? null,
+                  previousPrice: Number(existing.price ?? 0),
+                  newPrice: pricing.finalPrice,
+                },
+              ],
+              { sourceType: "manual", approvedBy: userId }
+            );
+          }
+        }).catch(() => {});
+      }
 
       void auditService.createSafe(tenantId, {
         user_id: userId,
