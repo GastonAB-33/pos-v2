@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, BookOpen, ChevronDown, Headset, Menu, Moon, MoonStar, MoreHorizontal, Newspaper, RefreshCw, Search, Sun } from "lucide-react";
+import { Bell, BookOpen, ChevronDown, Headset, Menu, Moon, MoonStar, MoreHorizontal, Newspaper, RefreshCw, Search, Sun, Tag } from "lucide-react";
 import { useDeviceProfile } from "@/hooks/useDeviceProfile";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useToast } from "@/components/ui/useToast";
@@ -12,13 +12,18 @@ import { useOffline } from "@/features/offline/hooks/useOffline";
 import { usePwa } from "@/features/pwa/hooks/usePwa";
 import { SupportReportModal } from "@/features/support/components/SupportReportModal";
 import { QuickStartGuideModal } from "@/components/layout/QuickStartGuideModal";
+import { PriceUpdateAlertsModal } from "@/components/layout/PriceUpdateAlertsModal";
 import { useTenant } from "@/features/tenant/hooks/useTenant";
 import { QuickPriceGlobalModal } from "@/modules/productos/components/QuickPriceGlobalModal";
 import { authService } from "@/services/auth.service";
 import { useProductsStore } from "@/features/products/store/products.store";
+import {
+  PRICE_ALERTS_UPDATED_EVENT,
+  priceUpdateAlertsService,
+} from "@/services/price-update-alerts.service";
 import { usersService } from "@/services/users.service";
 import { useUiStore } from "@/store/ui.store";
-import type { UserRecord } from "@/types/entities";
+import type { PriceUpdateAlert, UserRecord } from "@/types/entities";
 import { storageKeys } from "@/utils/local-storage";
 import { cn } from "@/utils/cn";
 import { isStockTrackingEnabled } from "@/utils/stock-tracking";
@@ -208,6 +213,45 @@ export const Topbar = () => {
       .slice(0, 8);
   }, [catalogProducts]);
   const [isQuickPriceModalOpen, setIsQuickPriceModalOpen] = useState(false);
+  const [isPriceAlertsModalOpen, setIsPriceAlertsModalOpen] = useState(false);
+  const [pendingPriceAlerts, setPendingPriceAlerts] = useState<PriceUpdateAlert[]>([]);
+  const [isUpdatingPriceAlerts, setIsUpdatingPriceAlerts] = useState(false);
+
+  const loadPriceAlerts = useCallback(async () => {
+    if (!tenantId) {
+      setPendingPriceAlerts([]);
+      return;
+    }
+    try {
+      const list = await priceUpdateAlertsService.getPendingByTenant(tenantId);
+      setPendingPriceAlerts(list);
+    } catch {
+      // Silencioso si la tabla aún no fue migrada en algún entorno
+    }
+  }, [tenantId]);
+
+  useEffect(() => {
+    void loadPriceAlerts();
+    if (!tenantId) return;
+
+    const onUpdated = () => {
+      void loadPriceAlerts();
+    };
+    const onFocus = () => {
+      void loadPriceAlerts();
+    };
+    window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, onUpdated);
+    window.addEventListener("focus", onFocus);
+    const interval = window.setInterval(() => {
+      void loadPriceAlerts();
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, onUpdated);
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(interval);
+    };
+  }, [tenantId, loadPriceAlerts]);
 
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
@@ -669,6 +713,34 @@ export const Topbar = () => {
           ) : (
             <Moon aria-hidden="true" size={16} className="text-slate-600 dark:text-slate-300" />
           )}
+        </button>
+
+        {/* Alertas de Precios Actualizados (Etiquetas) */}
+        <button
+          type="button"
+          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700 transition hover:bg-slate-200/80 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-700 dark:border dark:border-slate-700/60 cursor-pointer"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActivePanel(null);
+            setIsPriceAlertsModalOpen(true);
+            void loadPriceAlerts();
+          }}
+          title="Precios actualizados para etiquetar"
+        >
+          <Tag
+            aria-hidden="true"
+            size={16}
+            className={
+              pendingPriceAlerts.length > 0
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-slate-600 dark:text-slate-300"
+            }
+          />
+          {pendingPriceAlerts.length > 0 ? (
+            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white shadow-xs ring-2 ring-white dark:ring-slate-900">
+              {pendingPriceAlerts.length}
+            </span>
+          ) : null}
         </button>
 
         {/* Alertas */}
@@ -1271,6 +1343,47 @@ export const Topbar = () => {
           onClose={() => setIsQuickPriceModalOpen(false)}
         />
       ) : null}
+
+      <PriceUpdateAlertsModal
+        open={isPriceAlertsModalOpen}
+        alerts={pendingPriceAlerts}
+        isSubmitting={isUpdatingPriceAlerts}
+        onClose={() => setIsPriceAlertsModalOpen(false)}
+        onAcknowledgeOne={async (alertId) => {
+          if (!tenantId) return;
+          setIsUpdatingPriceAlerts(true);
+          try {
+            const ok = await priceUpdateAlertsService.acknowledgeOne(
+              tenantId,
+              alertId,
+              user?.id ?? null
+            );
+            if (ok) {
+              setPendingPriceAlerts((prev) => prev.filter((a) => a.id !== alertId));
+            }
+          } finally {
+            setIsUpdatingPriceAlerts(false);
+          }
+        }}
+        onAcknowledgeAll={async () => {
+          if (!tenantId || !pendingPriceAlerts.length) return;
+          setIsUpdatingPriceAlerts(true);
+          try {
+            const ids = pendingPriceAlerts.map((a) => a.id);
+            const ok = await priceUpdateAlertsService.acknowledgeAll(
+              tenantId,
+              ids,
+              user?.id ?? null
+            );
+            if (ok) {
+              setPendingPriceAlerts([]);
+              setIsPriceAlertsModalOpen(false);
+            }
+          } finally {
+            setIsUpdatingPriceAlerts(false);
+          }
+        }}
+      />
     </header>
   );
 };

@@ -553,7 +553,24 @@ export interface StockSettings {
   allow_purchases_profit_margin_adjustment?: boolean;
   purchase_double_confirmation_enabled?: boolean;
   purchase_auto_confirm_no_price_change?: boolean;
+  notify_price_changes_from_catalog?: boolean;
   returnable_packages?: ReturnablePackageType[];
+}
+
+export type PriceUpdateAlertSource = "purchase" | "manual";
+
+export interface PriceUpdateAlert extends TenantScopedEntity {
+  product_id: string;
+  product_name: string;
+  barcode?: string | null;
+  image_url?: string | null;
+  previous_price: number;
+  new_price: number;
+  source_type: PriceUpdateAlertSource;
+  purchase_id?: string | null;
+  approved_by?: string | null;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
 }
 
 export type CashReconciliationMode = "cash_only" | "full";
@@ -954,5 +971,26 @@ export interface ProductionOrder extends TenantScopedEntity {
   status: ProductionOrderStatus;
   ingredients_snapshot: ProductionIngredientSnapshot[];
   notes: string | null;
+  created_by?: string | null;
+}
+
+export type PurchaseOrderStatus = "pending" | "received" | "cancelled";
+
+export interface PurchaseOrderItem {
+  product_id: string;
+  product_name: string;
+  sale_mode: "unit" | "weight";
+  ordered_quantity: number;
+  estimated_unit_cost: number;
+}
+
+export interface PurchaseOrder extends TenantScopedEntity {
+  supplier_id: string;
+  supplier_name_snapshot: string;
+  order_number: string;
+  status: PurchaseOrderStatus;
+  items: PurchaseOrderItem[];
+  notes: string | null;
+  received_purchase_id?: string | null;
   created_by?: string | null;
 }

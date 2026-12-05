@@ -41,8 +41,10 @@ import type {
   Recipe,
   RecipeItem,
   ProductionOrder,
+  PurchaseOrder,
   ProductionStockItem,
   ProductionStockMovement,
+  PriceUpdateAlert,
 } from "@/types/entities";
 import type { DbTableName } from "@/lib/database/tables";
 
@@ -91,8 +93,10 @@ export interface MockDatabase {
   recipes: Recipe[];
   recipe_items: RecipeItem[];
   production_orders: ProductionOrder[];
+  purchase_orders: PurchaseOrder[];
   production_stock: ProductionStockItem[];
   production_stock_movements: ProductionStockMovement[];
+  price_update_alerts: PriceUpdateAlert[];
 }
 
 const createEmptyMockDatabase = (): MockDatabase => ({
@@ -138,8 +142,10 @@ const createEmptyMockDatabase = (): MockDatabase => ({
   recipes: [],
   recipe_items: [],
   production_orders: [],
+  purchase_orders: [],
   production_stock: [],
   production_stock_movements: [],
+  price_update_alerts: [],
 });
 
 const getSafeStorage = (): Storage | null => {

@@ -406,7 +406,7 @@ export const PurchasesHistoryTable = ({
                         : "text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40"
                     )}
                   >
-                    <span>Pendiente precios $</span>
+                    <span>Pendiente precios</span>
                     {pendingPricingCount > 0 && (
                       <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
                         {pendingPricingCount}
@@ -462,7 +462,7 @@ export const PurchasesHistoryTable = ({
                 : "border border-amber-300/80 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-900/60"
             }`}
           >
-            Pendiente precios ${pendingPricingCount > 0 ? `(${pendingPricingCount})` : ""}
+            Pendiente precios {pendingPricingCount > 0 ? `(${pendingPricingCount})` : ""}
           </button>
           <button
             type="button"

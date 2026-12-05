@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { auditService } from "@/services/audit.service";
 import { cashService } from "@/services/cash.service";
 import { productsService } from "@/services/products.service";
+import { priceUpdateAlertsService, type RecordPriceChangeItem } from "@/services/price-update-alerts.service";
 import { useProductsStore } from "@/features/products/store/products.store";
 import { useAuthStore } from "@/features/auth/store/auth.store";
 import { usePurchasesStore } from "@/modules/compras/store/purchases.store";
@@ -803,6 +804,8 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
         created_by: userId,
       });
 
+      const changedPriceAlerts: RecordPriceChangeItem[] = [];
+
       for (const item of cart) {
         const resolvedProductId = tempIdToRealIdMap.current.get(item.product_id) || item.product_id;
         const grossLineTotal = roundAmount(item.quantity * item.unit_cost);
@@ -884,7 +887,28 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
           if (updated) {
             useProductsStore.getState().upsertProduct(updated);
           }
+
+          const nextPrice = Number(productUpdatePayload.price ?? 0);
+          const prevPrice = Number(currentProduct?.price ?? item.current_sale_price ?? 0);
+          if (item.update_sale_price && nextPrice > 0 && Math.abs(nextPrice - prevPrice) >= 0.01) {
+            changedPriceAlerts.push({
+              productId: resolvedProductId,
+              productName: item.name,
+              barcode: barcodesByProductId.get(resolvedProductId)?.[0] ?? currentProduct?.code ?? null,
+              imageUrl: currentProduct?.image_url ?? null,
+              previousPrice: prevPrice,
+              newPrice: nextPrice,
+            });
+          }
         }
+      }
+
+      if (changedPriceAlerts.length > 0) {
+        void priceUpdateAlertsService.recordPriceChanges(tenantId, changedPriceAlerts, {
+          sourceType: "purchase",
+          purchaseId: purchase.id,
+          approvedBy: userId,
+        });
       }
 
       let cashMovementId: string | null = null;
@@ -1195,6 +1219,7 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
     setIsSubmitting(true);
     try {
       const existingPurchase = purchases.find((p) => p.id === payload.purchaseId);
+      const changedReviewAlerts: RecordPriceChangeItem[] = [];
 
       for (const item of payload.items) {
         // 1. Verificar si hubo corrección en la cantidad cargada originalmente por el empleado
@@ -1237,6 +1262,18 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
           if (updated) {
             useProductsStore.getState().upsertProduct(updated);
           }
+
+          const prevPrice = Number(currentProduct?.price ?? 0);
+          if (item.newSalePrice > 0 && Math.abs(item.newSalePrice - prevPrice) >= 0.01) {
+            changedReviewAlerts.push({
+              productId: item.productId,
+              productName: currentProduct?.name ?? originalItem?.product_name_snapshot ?? "Producto",
+              barcode: barcodesByProductId.get(item.productId)?.[0] ?? currentProduct?.code ?? null,
+              imageUrl: currentProduct?.image_url ?? null,
+              previousPrice: prevPrice,
+              newPrice: item.newSalePrice,
+            });
+          }
         } else if (deltaQty !== 0) {
           // Si guardó progreso pero cambió stock físico, sincronizar solo stock (sin pisar cost_price hasta confirmar)
           const updated = await productsService.update(tenantId, item.productId, {
@@ -1267,6 +1304,14 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
         vat_total: payload.vatTotal,
         total: payload.total,
       });
+
+      if (isFinalizing && changedReviewAlerts.length > 0) {
+        void priceUpdateAlertsService.recordPriceChanges(tenantId, changedReviewAlerts, {
+          sourceType: "purchase",
+          purchaseId: payload.purchaseId,
+          approvedBy: userId,
+        });
+      }
 
       // 4b. Sincronizar egreso en Caja Diaria si cambió el total de la compra durante la revisión
       if (existingPurchase && Math.abs(payload.total - existingPurchase.total) >= 0.01) {

@@ -49,8 +49,10 @@ export const dbTables = {
   recipes: "recipes",
   recipe_items: "recipe_items",
   production_orders: "production_orders",
+  purchase_orders: "purchase_orders",
   production_stock: "production_stock",
   production_stock_movements: "production_stock_movements",
+  price_update_alerts: "price_update_alerts",
 } as const;
 
 export type DbTableName = (typeof dbTables)[keyof typeof dbTables];
@@ -96,8 +98,10 @@ export const tenantScopedTables = [
   dbTables.recipes,
   dbTables.recipe_items,
   dbTables.production_orders,
+  dbTables.purchase_orders,
   dbTables.production_stock,
   dbTables.production_stock_movements,
+  dbTables.price_update_alerts,
 ] as const;
 
 export type TenantScopedTableName = (typeof tenantScopedTables)[number];
@@ -145,6 +149,8 @@ export const tableDefinitions: Record<DbTableName, readonly string[]> = {
   recipes: ["id", "tenant_id", "product_id", "name", "batch_yield", "yield_unit", "indirect_cost", "notes", "is_active", "created_at", "updated_at"],
   recipe_items: ["id", "tenant_id", "recipe_id", "ingredient_product_id", "quantity_per_batch", "input_unit", "unit_content", "created_at", "updated_at"],
   production_orders: ["id", "tenant_id", "recipe_id", "product_id", "product_name_snapshot", "input_mode", "batches_count", "units_produced", "waste_units", "total_cost", "unit_cost", "estimated_sale_total", "estimated_profit", "status", "ingredients_snapshot", "notes", "created_by", "created_at", "updated_at"],
+  purchase_orders: ["id", "tenant_id", "supplier_id", "supplier_name_snapshot", "order_number", "status", "items", "notes", "received_purchase_id", "created_by", "created_at", "updated_at"],
   production_stock: ["id", "tenant_id", "product_id", "quantity", "created_at", "updated_at"],
   production_stock_movements: ["id", "tenant_id", "product_id", "movement_type", "quantity", "reference_id", "notes", "created_by", "created_at", "updated_at"],
+  price_update_alerts: ["id", "tenant_id", "product_id", "product_name", "barcode", "image_url", "previous_price", "new_price", "source_type", "purchase_id", "approved_by", "acknowledged_by", "acknowledged_at", "created_at", "updated_at"],
 };

@@ -83,6 +83,7 @@ const createDefaultStockSettings = (): StockSettings => ({
   allow_purchases_profit_margin_adjustment: true,
   purchase_double_confirmation_enabled: false,
   purchase_auto_confirm_no_price_change: false,
+  notify_price_changes_from_catalog: true,
   returnable_packages: [],
 });
 

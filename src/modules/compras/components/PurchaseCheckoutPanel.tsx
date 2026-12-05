@@ -45,6 +45,7 @@ interface PurchaseCheckoutPanelProps {
   extraTaxAmount?: number;
   onCreateSupplier: (initialName?: string) => void;
   onEditSupplier?: (supplier: Supplier) => void;
+  onOpenReorderModal?: (supplier: Supplier) => void;
   onSubmit: (values: PurchaseHeaderValues) => Promise<boolean | void> | boolean | void;
 }
 
@@ -64,6 +65,7 @@ export const PurchaseCheckoutPanel = ({
   extraTaxAmount = 0,
   onCreateSupplier,
   onEditSupplier,
+  onOpenReorderModal,
   onSubmit,
 }: PurchaseCheckoutPanelProps) => {
   const {
@@ -372,12 +374,12 @@ export const PurchaseCheckoutPanel = ({
 
             {/* Si ya hay un proveedor seleccionado, mostrar tarjeta de confirmación visual */}
             {currentSelectedSupplier ? (
-              <div className="flex items-center justify-between rounded-xl border border-emerald-300 bg-emerald-50/90 p-2.5 dark:border-emerald-800 dark:bg-emerald-950/40">
-                <div className="flex items-center gap-2 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50/90 p-3 dark:border-emerald-800 dark:bg-emerald-950/40">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
                     <Check className="h-3.5 w-3.5" />
                   </div>
-                  <div className="min-w-0 truncate">
+                  <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold text-emerald-950 dark:text-emerald-200 truncate">
                       {currentSelectedSupplier.name}
                     </p>
@@ -392,7 +394,18 @@ export const PurchaseCheckoutPanel = ({
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap pl-8 sm:pl-0">
+                  {onOpenReorderModal ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReorderModal(currentSelectedSupplier)}
+                      disabled={disabled || !canWrite}
+                      className="inline-flex items-center gap-1 rounded-xl border border-blue-300 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60 shadow-2xs transition cursor-pointer"
+                      title="Ver productos habituales de este proveedor priorizados por falta de stock"
+                    >
+                      <span>Sugerir pedido</span>
+                    </button>
+                  ) : null}
                   {onEditSupplier ? (
                     <button
                       type="button"
