@@ -77,6 +77,7 @@ export const PurchaseCheckoutPanel = ({
     formState: { errors },
   } = useForm<PurchaseHeaderValues>({
     resolver: zodResolver(purchaseHeaderSchema),
+    shouldUnregister: false,
     defaultValues: {
       supplierId: "",
       documentType: "FACTURA_A",
@@ -275,7 +276,10 @@ export const PurchaseCheckoutPanel = ({
       }
       const existing = parseInvoicePhotos(invoicePhotoUrl);
       const combined = [...existing, ...newCompressedUrls];
-      setValue("invoicePhotoUrl", serializeInvoicePhotos(combined) || "", { shouldDirty: true });
+      setValue("invoicePhotoUrl", serializeInvoicePhotos(combined) || "", {
+        shouldDirty: true,
+        shouldTouch: true,
+      });
     } catch (err) {
       console.error("Error al procesar foto de la factura:", err);
       alert("No se pudo procesar la fotografía. Por favor intenta de nuevo.");
@@ -351,6 +355,7 @@ export const PurchaseCheckoutPanel = ({
         <input type="hidden" {...register("iibbPercent", { valueAsNumber: true })} />
         <input type="hidden" {...register("iibbAmount", { valueAsNumber: true })} />
         <input type="hidden" {...register("extraTaxAmount", { valueAsNumber: true })} />
+        <input type="hidden" {...register("invoicePhotoUrl")} />
 
         {/* Grid principal de datos */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">

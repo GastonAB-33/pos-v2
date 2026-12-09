@@ -19,6 +19,7 @@ export interface RecordPriceChangeItem {
   imageUrl?: string | null;
   previousPrice: number;
   newPrice: number;
+  isNewProduct?: boolean;
 }
 
 export const priceUpdateAlertsService = {
@@ -42,7 +43,8 @@ export const priceUpdateAlertsService = {
     const changed = items.filter(
       (item) =>
         item.newPrice > 0 &&
-        Math.abs(Number(item.newPrice) - Number(item.previousPrice)) >= 0.01
+        (item.isNewProduct ||
+          Math.abs(Number(item.newPrice) - Number(item.previousPrice)) >= 0.01)
     );
     if (!changed.length) return;
 
@@ -52,6 +54,9 @@ export const priceUpdateAlertsService = {
 
       for (const item of changed) {
         const prevAlert = pendingByProductId.get(item.productId);
+        const normalizedPrevPrice = item.isNewProduct
+          ? 0
+          : Number(item.previousPrice.toFixed(2));
         if (prevAlert) {
           await alertsCrud.update(tenantId, prevAlert.id, {
             product_name: item.productName,
@@ -68,7 +73,7 @@ export const priceUpdateAlertsService = {
             product_name: item.productName,
             barcode: item.barcode ?? null,
             image_url: item.imageUrl ?? null,
-            previous_price: Number(item.previousPrice.toFixed(2)),
+            previous_price: normalizedPrevPrice,
             new_price: Number(item.newPrice.toFixed(2)),
             source_type: options.sourceType,
             purchase_id: options.purchaseId ?? null,

@@ -871,20 +871,19 @@ export const useCurrentAccount = (
         (userId ? await cashService.getOpenSessionByUser(tenantId, userId) : null) ??
         (await cashService.getOpenSession(tenantId));
 
+      const isCashMethod = (m?: { code?: string | null; affects_cash?: boolean | null } | null): boolean => {
+        if (!m) return false;
+        const code = normalizePaymentMethodCode(m.code);
+        return code === "cash" || code === "efectivo" || m.affects_cash === true;
+      };
+
       const hasCashComponent =
         values.split_payments && values.split_payments.length > 0
           ? values.split_payments.some((p) => {
               const m = paymentMethods.find((meth) => meth.id === p.payment_method_id);
-              return (
-                !p.bank_account_id &&
-                (m
-                  ? normalizePaymentMethodCode(m.code) === "cash" ||
-                    m.affects_cash !== false
-                  : true)
-              );
+              return !p.bank_account_id && isCashMethod(m);
             })
-          : normalizedMethodCode === "cash" ||
-            (paymentMethod.affects_cash !== false && !values.bank_account_id);
+          : !values.bank_account_id && isCashMethod(paymentMethod);
 
       if (hasCashComponent && !openSession) {
         setFeedback({
@@ -965,7 +964,7 @@ export const useCurrentAccount = (
             } catch (bankErr) {
               console.error("Error al registrar ingreso en cuenta bancaria:", bankErr);
             }
-          } else if (openSession && (splitCode === "cash" || splitMethod?.affects_cash !== false)) {
+          } else if (openSession && isCashMethod(splitMethod)) {
             const cm = await cashService.createMovement(tenantId, {
               cash_session_id: openSession.id,
               movement_type: "income",
@@ -1000,12 +999,7 @@ export const useCurrentAccount = (
           }
         }
 
-        if (
-          openSession &&
-          (normalizedMethodCode === "cash" ||
-            paymentMethod.affects_cash !== false ||
-            !values.bank_account_id)
-        ) {
+        if (openSession && !values.bank_account_id && isCashMethod(paymentMethod)) {
           const cm = await cashService.createMovement(tenantId, {
             cash_session_id: openSession.id,
             movement_type: "income",

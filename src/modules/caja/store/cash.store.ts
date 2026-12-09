@@ -64,6 +64,7 @@ interface CashStoreState {
   suppliersById: Record<string, Supplier>;
   usersById: Record<string, string>;
   cashSettings: CashSettings;
+  loadedDetailSessionIds: string[];
   loadedTenantId: string | null;
   lastLoadedAt: number | null;
   isLoading: boolean;
@@ -71,6 +72,7 @@ interface CashStoreState {
   error: string | null;
 
   loadCashData: (tenantId: string, force?: boolean) => Promise<void>;
+  ensureSessionDetails: (tenantId: string, sessionId: string) => Promise<void>;
   clearCache: () => void;
 }
 
@@ -91,6 +93,7 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
   suppliersById: {},
   usersById: {},
   cashSettings: defaultCashSettings,
+  loadedDetailSessionIds: [],
   loadedTenantId: null,
   lastLoadedAt: null,
   isLoading: true,
@@ -178,29 +181,46 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           recentBankMovements,
           recentGeneralCashMovements,
         ] = await Promise.all([
-          cashService.getRecentSessions(tenantId, 60),
+          cashService.getRecentSessions(tenantId, 20),
           settingsService.getByTenant(tenantId),
           usersService.getAllByTenant(tenantId),
           paymentMethodsService.getAllByTenant(tenantId),
           bankAccountsService.getActiveByTenant(tenantId).catch(() => []),
-          currentAccountsService.getRecentByTenant(tenantId, 200).catch(() => []),
-          bankAccountMovementsService.getRecentByTenant(tenantId, 200).catch(() => []),
-          generalCashService.getRecentByTenant(tenantId, 200).catch(() => []),
+          currentAccountsService.getRecentByTenant(tenantId, 60).catch(() => []),
+          bankAccountMovementsService.getRecentByTenant(tenantId, 60).catch(() => []),
+          generalCashService.getRecentByTenant(tenantId, 60).catch(() => []),
         ]);
 
-        const sessionIds = recentSessions.map((s) => s.id);
+        const sortedSessionsPre = [...recentSessions].sort((a, b) =>
+          b.opened_at.localeCompare(a.opened_at)
+        );
+        // Cargar movimientos de sesiones abiertas + últimas 6 sesiones para respuesta rápida
+        const movementSessionIds = Array.from(
+          new Set([
+            ...sortedSessionsPre.filter((s) => s.status === "open").map((s) => s.id),
+            ...sortedSessionsPre.slice(0, 6).map((s) => s.id),
+          ])
+        );
+        // Cargar ventas/facturas detalladas solo de sesiones abiertas + últimas 2 sesiones (el resto bajo demanda)
+        const detailSessionIds = Array.from(
+          new Set([
+            ...sortedSessionsPre.filter((s) => s.status === "open").map((s) => s.id),
+            ...sortedSessionsPre.slice(0, 2).map((s) => s.id),
+          ])
+        );
+        const detailSessionIdSet = new Set(detailSessionIds);
 
-        // Cargar movimientos indexados unicamente de las jornadas activas/recientes
-        const allMovements = sessionIds.length
-          ? await cashService.getMovementsBySessionIds(tenantId, sessionIds)
+        const allMovements = movementSessionIds.length
+          ? await cashService.getMovementsBySessionIds(tenantId, movementSessionIds)
           : [];
 
-        // Identificar ventas referenciadas en los movimientos de caja para no escanear toda la tabla de ventas
+        // Identificar ventas referenciadas en las sesiones activas/recientes para evitar descargar miles de ventas viejas
         const saleIds = Array.from(
           new Set([
             ...allMovements
               .filter(
                 (m) =>
+                  detailSessionIdSet.has(m.cash_session_id) &&
                   m.reference_id &&
                   (m.movement_type === "sale_payment" ||
                     m.reference_type === "sale" ||
@@ -323,6 +343,7 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
           suppliersById: suppliersMap,
           usersById: usersMap,
           cashSettings: tenantSettings.caja ?? defaultCashSettings,
+          loadedDetailSessionIds: detailSessionIds,
           loadedTenantId: tenantId,
           lastLoadedAt: Date.now(),
           isLoading: false,
@@ -345,5 +366,107 @@ export const useCashStore = create<CashStoreState>()((set, get) => ({
 
     activeLoadPromise = { tenantId, isForced: force, promise: currentPromise };
     return currentPromise;
+  },
+
+  ensureSessionDetails: async (tenantId: string, sessionId: string) => {
+    if (!tenantId || !sessionId) return;
+    const state = get();
+    if (state.loadedDetailSessionIds.includes(sessionId)) return;
+
+    try {
+      const existingSessionMovements = state.movements.filter(
+        (m) => m.cash_session_id === sessionId
+      );
+      const sessionMovements =
+        existingSessionMovements.length > 0
+          ? existingSessionMovements
+          : await cashService.getMovementsBySessionId(tenantId, sessionId);
+
+      const saleIds = Array.from(
+        new Set(
+          sessionMovements
+            .filter(
+              (m) =>
+                m.reference_id &&
+                (m.movement_type === "sale_payment" ||
+                  m.reference_type === "sale" ||
+                  m.reference_type === "transfer" ||
+                  m.reference_type === "card")
+            )
+            .map((m) => m.reference_id as string)
+        )
+      ).filter((id) => !state.salesById[id]);
+
+      const purchaseIds = Array.from(
+        new Set(
+          sessionMovements
+            .filter(
+              (m) =>
+                m.reference_id &&
+                (m.reference_type === "purchase" ||
+                  m.reference_type === "purchase_payment" ||
+                  m.reference_type === "supplier_payment" ||
+                  m.reference_type === "purchase_refund")
+            )
+            .map((m) => m.reference_id as string)
+        )
+      ).filter((id) => !state.purchasesById[id]);
+
+      const [newSales, newPayments, newInvoices, newPurchases, allSuppliers] = await Promise.all([
+        saleIds.length ? salesService.getByIds(tenantId, saleIds).catch(() => []) : [],
+        saleIds.length ? salesService.getPaymentsBySaleIds(tenantId, saleIds).catch(() => []) : [],
+        saleIds.length ? invoicesService.getBySaleIds(tenantId, saleIds).catch(() => []) : [],
+        purchaseIds.length ? purchasesService.getByIds(tenantId, purchaseIds).catch(() => []) : [],
+        purchaseIds.length && Object.keys(state.suppliersById).length === 0
+          ? suppliersService.getAllByTenant(tenantId).catch(() => [])
+          : [],
+      ]);
+
+      set((prev) => {
+        const mergedMovementsMap = new Map(prev.movements.map((m) => [m.id, m]));
+        for (const m of sessionMovements) mergedMovementsMap.set(m.id, m);
+
+        const nextSalesById = { ...prev.salesById };
+        for (const s of newSales) nextSalesById[s.id] = s;
+
+        const nextInvoicesBySaleId = { ...prev.invoicesBySaleId };
+        for (const inv of newInvoices) {
+          if (inv.sale_id) {
+            const curr = nextInvoicesBySaleId[inv.sale_id] ?? [];
+            if (!curr.some((x) => x.id === inv.id)) {
+              nextInvoicesBySaleId[inv.sale_id] = [...curr, inv];
+            }
+          }
+        }
+
+        const existingPaymentIds = new Set(prev.salePayments.map((p) => p.id));
+        const nextSalePayments = [
+          ...prev.salePayments,
+          ...newPayments.filter((p) => !existingPaymentIds.has(p.id)),
+        ];
+
+        const nextPurchasesById = { ...prev.purchasesById };
+        for (const p of newPurchases) nextPurchasesById[p.id] = p;
+
+        const nextSuppliersById = { ...prev.suppliersById };
+        for (const s of allSuppliers) nextSuppliersById[s.id] = s;
+
+        return {
+          movements: Array.from(mergedMovementsMap.values()).sort((a, b) =>
+            b.created_at.localeCompare(a.created_at)
+          ),
+          salesById: nextSalesById,
+          invoicesBySaleId: nextInvoicesBySaleId,
+          salePayments: nextSalePayments,
+          purchasesById: nextPurchasesById,
+          suppliersById: nextSuppliersById,
+          loadedDetailSessionIds: Array.from(
+            new Set([...prev.loadedDetailSessionIds, sessionId])
+          ),
+        };
+      });
+    } catch (err) {
+      console.warn("[useCashStore] Error cargando detalle bajo demanda:", err);
+    }
   },
 }));
