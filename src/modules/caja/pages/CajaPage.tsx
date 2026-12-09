@@ -1616,6 +1616,7 @@ export const CajaPage = () => {
                 activeModalSession?.notes
               );
 
+              const modalOpeningAmount = activeModalSession?.opening_amount ?? 0;
               const modalRealAmount =
                 activeModalSession?.closing_amount ?? activeModalSnapshot?.realAmount ?? 0;
               const modalExpectedAmount =
@@ -1625,21 +1626,104 @@ export const CajaPage = () => {
                 activeModalSnapshot?.difference ??
                 Number((modalRealAmount - modalExpectedAmount).toFixed(2));
 
+              const openingBillCounts =
+                activeModalSnapshot?.openingBillCounts ??
+                (activeModalSession?.opening_bill_counts as Record<number, number> | undefined);
+              const openingCoinsAmount =
+                activeModalSnapshot?.openingCoinsAmount ?? activeModalSession?.opening_coins_amount ?? 0;
+              const hasOpeningBillBreakdown =
+                Boolean(openingBillCounts && Object.values(openingBillCounts).some((c) => Number(c) > 0)) ||
+                openingCoinsAmount > 0;
+
               const billCounts =
                 activeModalSnapshot?.billCounts ??
                 (activeModalSession?.closing_bill_counts as Record<number, number> | undefined);
               const coinsAmount =
                 activeModalSnapshot?.coinsAmount ?? activeModalSession?.closing_coins_amount ?? 0;
               const hasBillBreakdown =
-                billCounts && Object.values(billCounts).some((c) => Number(c) > 0);
+                Boolean(billCounts && Object.values(billCounts).some((c) => Number(c) > 0)) ||
+                coinsAmount > 0;
 
               const BILL_DENOMINATIONS = [20000, 10000, 2000, 1000, 500, 200, 100, 50, 20, 10] as const;
+              const totalOpeningBillsCounted = hasOpeningBillBreakdown
+                ? BILL_DENOMINATIONS.reduce(
+                    (acc, denom) => acc + denom * (Number(openingBillCounts?.[denom]) || 0),
+                    0
+                  ) + openingCoinsAmount
+                : modalOpeningAmount;
               const totalBillsCounted = hasBillBreakdown
                 ? BILL_DENOMINATIONS.reduce(
                     (acc, denom) => acc + denom * (Number(billCounts?.[denom]) || 0),
                     0
                   ) + coinsAmount
                 : modalRealAmount;
+
+              const renderBillsTable = (
+                counts: Record<number, number> | undefined,
+                coins: number,
+                total: number,
+                hasBreakdown: boolean,
+                emptyMessage: string,
+                totalLabel: string
+              ) =>
+                hasBreakdown ? (
+                  <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden text-xs">
+                    <table className="w-full">
+                      <thead className="bg-slate-50/90 dark:bg-slate-800/80 text-[10px] uppercase font-bold text-slate-400">
+                        <tr>
+                          <th className="py-1.5 px-2.5 text-left">Billetes</th>
+                          <th className="py-1.5 px-2 text-center">Cant.</th>
+                          <th className="py-1.5 px-2.5 text-right">Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {BILL_DENOMINATIONS.map((denom) => {
+                          const count = Number(counts?.[denom]) || 0;
+                          if (count === 0) return null;
+                          return (
+                            <tr key={denom}>
+                              <td className="py-1.5 px-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                                ${denom.toLocaleString("es-AR")}
+                              </td>
+                              <td className="py-1.5 px-2 text-center font-mono text-slate-500 dark:text-slate-400">
+                                {count}
+                              </td>
+                              <td className="py-1.5 px-2.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
+                                {formatMoney(count * denom)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {coins > 0 && (
+                          <tr>
+                            <td className="py-1.5 px-2.5 font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                              <Coins size={11} className="text-amber-500" />
+                              <span>Monedas</span>
+                            </td>
+                            <td className="py-1.5 px-2 text-center text-slate-400 font-mono">-</td>
+                            <td className="py-1.5 px-2.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
+                              {formatMoney(coins)}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                      <tfoot className="bg-slate-50/90 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 font-bold">
+                        <tr>
+                          <td colSpan={2} className="py-2 px-2.5 text-slate-700 dark:text-slate-300">
+                            {totalLabel}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">
+                            {formatMoney(total)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 py-4 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+                    {emptyMessage}
+                  </p>
+                );
 
               const openedByName = activeModalSession
                 ? usersById[activeModalSession.opened_by_user_id] ?? activeModalSession.opened_by_user_id
@@ -1650,8 +1734,17 @@ export const CajaPage = () => {
 
               return (
                 <div className="relative shrink-0 px-4 sm:px-5 py-2.5 bg-slate-50/90 dark:bg-slate-800/50 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                  <div className="flex flex-wrap items-center gap-3.5 sm:gap-5">
                     <div>
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+                        Apertura
+                      </span>
+                      <span className="font-mono font-bold text-blue-600 dark:text-blue-400 text-sm">
+                        {formatMoney(modalOpeningAmount)}
+                      </span>
+                    </div>
+
+                    <div className="pl-3 sm:pl-4 border-l border-slate-200 dark:border-slate-700">
                       <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
                         Esperado (Sistema)
                       </span>
@@ -1739,95 +1832,121 @@ export const CajaPage = () => {
                       />
                     </button>
 
-                    {/* POPOVER FLOTANTE POR ENCIMA */}
+                    {/* MODAL CENTRADO DE CONTEO DE BILLETES (APERTURA + CIERRE) */}
                     {isBillsPopoverOpen && (
-                      <>
-                        <div
-                          className="fixed inset-0 z-40"
-                          onClick={() => setIsBillsPopoverOpen(false)}
-                        />
-                        <div className="absolute left-0 top-full mt-2 z-50 w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3 animate-in fade-in zoom-in-95">
-                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-                          <div className="flex items-center gap-1.5 font-bold text-xs text-slate-900 dark:text-slate-100">
-                            <Banknote className="text-emerald-500" size={15} />
-                            <span>Desglose Físico de Billetes</span>
+                      <div
+                        className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150"
+                        onClick={(e) => {
+                          if (e.target === e.currentTarget) setIsBillsPopoverOpen(false);
+                        }}
+                      >
+                        <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+                          <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200/80 dark:border-slate-800">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800">
+                                <Banknote size={18} />
+                              </div>
+                              <div>
+                                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                                  Desglose Físico de Billetes (Apertura y Cierre)
+                                </h3>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Comparativa del conteo inicial al abrir la caja y el arqueo final al cerrarla.
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setIsBillsPopoverOpen(false)}
+                              className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                            >
+                              <X size={16} />
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setIsBillsPopoverOpen(false)}
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
 
-                        {hasBillBreakdown ? (
-                          <div className="rounded-xl border border-slate-100 dark:border-slate-800 overflow-hidden text-xs">
-                            <table className="w-full">
-                              <thead className="bg-slate-50/80 dark:bg-slate-800/80 text-[10px] uppercase font-bold text-slate-400">
-                                <tr>
-                                  <th className="py-1.5 px-2.5 text-left">Billetes</th>
-                                  <th className="py-1.5 px-2 text-center">Cant.</th>
-                                  <th className="py-1.5 px-2.5 text-right">Subtotal</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                {BILL_DENOMINATIONS.map((denom) => {
-                                  const count = Number(billCounts?.[denom]) || 0;
-                                  if (count === 0) return null;
-                                  return (
-                                    <tr key={denom}>
-                                      <td className="py-1 px-2.5 font-semibold text-slate-700 dark:text-slate-300">
-                                        ${denom.toLocaleString("es-AR")}
-                                      </td>
-                                      <td className="py-1 px-2 text-center font-mono text-slate-500">
-                                        {count}
-                                      </td>
-                                      <td className="py-1 px-2.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
-                                        {formatMoney(count * denom)}
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                                {coinsAmount > 0 && (
-                                  <tr>
-                                    <td className="py-1 px-2.5 font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                                      <Coins size={11} className="text-amber-500" />
-                                      <span>Monedas</span>
-                                    </td>
-                                    <td className="py-1 px-2 text-center text-slate-400 font-mono">-</td>
-                                    <td className="py-1 px-2.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
-                                      {formatMoney(coinsAmount)}
-                                    </td>
-                                  </tr>
+                          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {/* Columna 1: Apertura */}
+                              <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3.5 space-y-3">
+                                <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-slate-800 pb-2">
+                                  <div>
+                                    <span className="text-[10px] uppercase font-bold tracking-wider text-blue-600 dark:text-blue-400 block">
+                                      Apertura de Caja
+                                    </span>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      {openedByName}
+                                      {activeModalSession ? ` (${formatLocalTime(activeModalSession.opened_at)})` : ""}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono text-sm font-black text-blue-600 dark:text-blue-400">
+                                    {formatMoney(modalOpeningAmount)}
+                                  </span>
+                                </div>
+
+                                {renderBillsTable(
+                                  openingBillCounts,
+                                  openingCoinsAmount,
+                                  totalOpeningBillsCounted,
+                                  hasOpeningBillBreakdown,
+                                  "Apertura directa sin conteo desglosado de billetes.",
+                                  "Total Apertura:"
                                 )}
-                              </tbody>
-                              <tfoot className="bg-slate-50/80 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 font-bold">
-                                <tr>
-                                  <td colSpan={2} className="py-1.5 px-2.5 text-slate-700 dark:text-slate-300">
-                                    Total Contado:
-                                  </td>
-                                  <td className="py-1.5 px-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400">
-                                    {formatMoney(totalBillsCounted)}
-                                  </td>
-                                </tr>
-                              </tfoot>
-                            </table>
-                          </div>
-                        ) : (
-                          <p className="text-xs text-slate-400 py-3 text-center">
-                            Cierre directo sin conteo desglosado de billetes.
-                          </p>
-                        )}
+                              </div>
 
-                        {activeModalNotes && (
-                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
-                            <strong className="block text-slate-800 dark:text-slate-200">Observaciones:</strong>
-                            <p className="mt-0.5 whitespace-pre-wrap">{activeModalNotes}</p>
+                              {/* Columna 2: Cierre */}
+                              <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3.5 space-y-3">
+                                <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-slate-800 pb-2">
+                                  <div>
+                                    <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-600 dark:text-emerald-400 block">
+                                      Cierre de Caja
+                                    </span>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      {closedByName
+                                        ? `${closedByName} (${formatLocalTime(activeModalSession?.closed_at)})`
+                                        : "Turno en curso"}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono text-sm font-black text-emerald-600 dark:text-emerald-400">
+                                    {activeModalSession?.status === "open" && !activeModalSession.closing_amount
+                                      ? "En curso"
+                                      : formatMoney(modalRealAmount)}
+                                  </span>
+                                </div>
+
+                                {renderBillsTable(
+                                  billCounts,
+                                  coinsAmount,
+                                  totalBillsCounted,
+                                  hasBillBreakdown,
+                                  activeModalSession?.status === "open"
+                                    ? "La caja aún está abierta (sin conteo de cierre)."
+                                    : "Cierre directo sin conteo desglosado de billetes.",
+                                  "Total Contado:"
+                                )}
+                              </div>
+                            </div>
+
+                            {activeModalNotes && (
+                              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 text-xs text-slate-600 dark:text-slate-300">
+                                <strong className="block text-slate-800 dark:text-slate-100 mb-0.5">
+                                  Observaciones:
+                                </strong>
+                                <p className="whitespace-pre-wrap">{activeModalNotes}</p>
+                              </div>
+                            )}
                           </div>
-                        )}
+
+                          <div className="flex justify-end border-t border-slate-200/80 dark:border-slate-800 px-5 py-3 bg-slate-50/50 dark:bg-slate-900/50">
+                            <button
+                              type="button"
+                              onClick={() => setIsBillsPopoverOpen(false)}
+                              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition cursor-pointer"
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </>
                     )}
                   </div>
                 </div>

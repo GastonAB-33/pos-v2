@@ -77,6 +77,12 @@ Before executing `git push`:
    > * `[commit hash] feat(landing): ...`
    > *¿Deseas proceder con el git push?"*
 
+### Rule 6: Post-Push Approval Link (Mandatory)
+Every time `git push` completes, you **MUST** immediately provide the user with the direct GitHub approval / Pull Request link in your response:
+1. Build the link from `git remote get-url origin` (stripping `.git`) and the pushed branch:
+   - Pull Request / Approval link: `https://github.com/<owner>/<repo>/pull/new/<branch>` (or the existing PR URL if one is already open).
+   - If pushed directly to the default branch (`main`), provide the commit/branch URL: `https://github.com/<owner>/<repo>/commit/<hash>`.
+
 ---
 
 ## 3. Step-by-Step Execution Checklist
@@ -88,3 +94,4 @@ Before executing `git push`:
 - [ ] Verified remaining files from other zones are untouched in working directory.
 - [ ] Checked unpushed commits (`git log @{u}..HEAD --oneline`).
 - [ ] Obtained user confirmation before running `git push`.
+- [ ] Provided the GitHub approval / Pull Request link after `git push`.

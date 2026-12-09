@@ -18,6 +18,53 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-08] - Edición Rápida de Productos y Responsive Móvil en Precios Actualizados
+* **Zona:** `src/components/layout/PriceUpdateAlertsModal.tsx`, `src/components/layout/Topbar.tsx`
+* **Objetivo:** Permitir editar datos o foto de un producto directamente desde el modal de **Precios Actualizados**, quitar el mensaje informativo del encabezado para ganar espacio y eliminar el scroll lateral en móviles.
+* **Cambios:** Se quitó el subtítulo del header, se aplicó `overflow-x-hidden` + `min-w-0` + `truncate` en códigos largos, y se sumó el botón lápiz (`Pencil`) conectado a `ProductFormModal`.
+
+### [2026-12-08] - Desglose de Billetes de Apertura y Cierre en Detalle de Caja
+* **Zona:** `src/modules/caja/pages/CajaPage.tsx`
+* **Objetivo:** Evitar que el desglose de billetes salga cortado en el modal de Detalle de Caja y mostrar tanto el monto de apertura como su conteo de billetes junto al cierre.
+* **Cambios:** Se agregó el KPI **Apertura** en la franja superior del detalle y se reemplazó el popover flotante cortado por un modal centrado comparativo (**Apertura de Caja** vs **Cierre de Caja**) con ambos conteos por denominación, monedas y observaciones.
+
+### [2026-12-06] - Optimización de Carga y Egress en Caja Diaria, Compras y Egreso POS
+* **Zona:** `src/modules/caja/store/cash.store.ts`, `src/modules/caja/hooks/useCashModule.ts`, `src/modules/caja/components/ManualCashMovementModal.tsx`, `src/modules/compras/store/purchases.store.ts`
+* **Objetivo:** Acelerar la apertura de Caja Diaria, Compras a Proveedores y el modal de Egreso en el POS para comercios con alto historial acumulado.
+* **Cambios:**
+  * `cash.store.ts` y `useCashModule.ts`: carga inicial reducida de 60 sesiones completas a 20 sesiones (movimientos de sesiones abiertas + últimas 6, y ventas/pagos/facturas de sesiones abiertas + últimas 2), con carga bajo demanda `ensureSessionDetails()` al abrir sesiones anteriores.
+  * `ManualCashMovementModal.tsx`: desacoplado de `useCashModule` para abrir en ~100ms consultando únicamente sesión abierta, medios de pago, bancos y settings (o leyendo de memoria si `useCashStore` ya está cargado).
+  * `purchases.store.ts`: carga inicial ajustada de 100 a 35 compras recientes (~65% menos `purchase_items`).
+
+### [2026-12-05] - Buscador y Lista Completa de Proveedores en Armar Pedido
+* **Zona:** `src/modules/compras/components/SupplierReorderModal.tsx`
+* **Objetivo:** Reemplazar el `<select>` simple de proveedores en "Armar pedido" por un buscador interactivo que también permita desplegar y recorrer la lista completa de todos los proveedores.
+* **Cambios:**
+  * Se implementó un combobox buscable con filtro en vivo por nombre, CUIT o teléfono, ordenamiento alfabético, botón de despliegue para ver todos los proveedores (`ChevronDown`), botón para limpiar (`X`), navegación por teclado (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`) y cierre al hacer clic fuera.
+
+### [2026-12-05] - Corrección de Cálculo de Efectivo en Caja Diaria y Cobros de Cta. Cte.
+* **Zona:** `src/modules/caja/hooks/useCashModule.ts`, `src/modules/clientes/hooks/useCurrentAccount.ts`
+* **Objetivo:** Evitar desbalances en el arqueo de solo efectivo (`cash_only`) por egresos no-efectivo, devoluciones/ajustes de compras y cobros de cuenta corriente no-efectivo.
+* **Cambios:**
+  * En `useCashModule.ts`, se incorporaron `NON_CASH_REFERENCE_TYPES` (`transfer`, `card_debit`, `card_credit`, `mercado_pago`, `cheque`, `current_account`, `cash_general`) para no descontar de `cashExpenses`/`adjustments` egresos electrónicos o externos, y `CASH_INCOME_REFERENCE_TYPES` (sumando `purchase_refund` y `purchase_payment_adjustment`) para contabilizar ingresos reales al cajón físico.
+  * En `useCurrentAccount.ts`, se reemplazó el fallback `affects_cash !== false || !values.bank_account_id` por `isCashMethod` explícito (`cash` / `efectivo` / `affects_cash === true`), evitando registrar en `cash_movements` cobros de cuenta corriente por medios electrónicos sin cuenta bancaria.
+* **Próximos pasos:** Revisar en `la25` si los faltantes recurrentes en turnos puntuales provienen de pagos a proveedores cargados como **Efectivo Directo** en lugar de **Caja Diaria** o de múltiples cajas abiertas en simultáneo.
+
+### [2026-12-05] - Registro de `invoicePhotoUrl` en Formulario de Compras
+* **Zona:** `src/modules/compras/components/PurchaseCheckoutPanel.tsx`
+* **Objetivo:** Evitar que la fotografía adjuntada en *Nueva compra* se pierda al enviar o revalidar el formulario.
+* **Cambios:** Se agregó `<input type="hidden" {...register("invoicePhotoUrl")} />` y `shouldUnregister: false` en `useForm` de `PurchaseCheckoutPanel.tsx`.
+
+### [2026-12-05] - Alertas de Etiquetas para Productos Nuevos Confirmados en Compras
+* **Zona:** `src/services/price-update-alerts.service.ts`, `src/modules/compras/hooks/usePurchasesModule.ts`, `src/components/layout/PriceUpdateAlertsModal.tsx`
+* **Objetivo:** Incluir en el listado de **Precios Actualizados (Etiquetas)** los productos nuevos confirmados en una compra (tanto en confirmación directa como en doble confirmación) cuando ya disponen de precio de venta.
+* **Cambios:** Se agregó `isNewProduct` en `RecordPriceChangeItem`, detección en `confirmPurchase` / `confirmPurchaseReview` y badge **"Nuevo"** en el modal y PDF.
+
+### [2026-12-05] - Regla Post-Push en Skill `monorepo-safe-git`
+* **Zona:** `.agents/skills/monorepo-safe-git/SKILL.md`
+* **Objetivo:** Garantizar que siempre que se ejecute `git push`, el agente entregue al usuario el enlace directo de aprobación / Pull Request en GitHub.
+* **Cambios:** Se agregó la **Rule 6: Post-Push Approval Link (Mandatory)** y su ítem en el checklist de ejecución.
+
 ### [2026-12-04] - Pedidos Guardados a Proveedores y Control de Recepción (Compras)
 * **Zona:** `docs/sql/042_purchase_orders_schema.sql`, `src/lib/database/tables.ts`, `src/types/entities/mvp.entities.ts`, `src/services/mock/mock-db.ts`, `src/services/purchases.service.ts`, `src/modules/compras/components/SupplierReorderModal.tsx`, `src/modules/compras/components/PurchaseOrderReceiveModal.tsx`, `src/modules/compras/pages/ComprasPage.tsx`
 * **Objetivo:** Permitir consultar y guardar pedidos a proveedores directamente desde la vista principal de Compras (consultando todo el historial del proveedor en Supabase sin límite de las últimas 100 compras globales), y luego controlar lo pedido vs. lo recibido cuando llega la mercadería para cargarlo al carrito.

@@ -890,14 +890,22 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
 
           const nextPrice = Number(productUpdatePayload.price ?? 0);
           const prevPrice = Number(currentProduct?.price ?? item.current_sale_price ?? 0);
-          if (item.update_sale_price && nextPrice > 0 && Math.abs(nextPrice - prevPrice) >= 0.01) {
+          const isRecentlyCreated = currentProduct?.created_at
+            ? Date.now() - new Date(currentProduct.created_at).getTime() < 24 * 60 * 60 * 1000
+            : false;
+          const isNewProductEntry = prevPrice <= 0 || (currentStock <= 0 && isRecentlyCreated);
+          if (
+            nextPrice > 0 &&
+            (isNewProductEntry || (item.update_sale_price && Math.abs(nextPrice - prevPrice) >= 0.01))
+          ) {
             changedPriceAlerts.push({
               productId: resolvedProductId,
               productName: item.name,
               barcode: barcodesByProductId.get(resolvedProductId)?.[0] ?? currentProduct?.code ?? null,
               imageUrl: currentProduct?.image_url ?? null,
-              previousPrice: prevPrice,
+              previousPrice: isNewProductEntry ? 0 : prevPrice,
               newPrice: nextPrice,
+              isNewProduct: isNewProductEntry,
             });
           }
         }
@@ -1264,14 +1272,27 @@ export const usePurchasesModule = (tenantId: string | null, userId: string | nul
           }
 
           const prevPrice = Number(currentProduct?.price ?? 0);
-          if (item.newSalePrice > 0 && Math.abs(item.newSalePrice - prevPrice) >= 0.01) {
+          const createdNearPurchase =
+            currentProduct?.created_at && existingPurchase?.created_at
+              ? Math.abs(
+                  new Date(currentProduct.created_at).getTime() -
+                    new Date(existingPurchase.created_at).getTime()
+                ) <
+                24 * 60 * 60 * 1000
+              : false;
+          const isNewProductEntry = prevPrice <= 0 || createdNearPurchase;
+          if (
+            item.newSalePrice > 0 &&
+            (isNewProductEntry || Math.abs(item.newSalePrice - prevPrice) >= 0.01)
+          ) {
             changedReviewAlerts.push({
               productId: item.productId,
               productName: currentProduct?.name ?? originalItem?.product_name_snapshot ?? "Producto",
               barcode: barcodesByProductId.get(item.productId)?.[0] ?? currentProduct?.code ?? null,
               imageUrl: currentProduct?.image_url ?? null,
-              previousPrice: prevPrice,
+              previousPrice: isNewProductEntry ? 0 : prevPrice,
               newPrice: item.newSalePrice,
+              isNewProduct: isNewProductEntry,
             });
           }
         } else if (deltaQty !== 0) {

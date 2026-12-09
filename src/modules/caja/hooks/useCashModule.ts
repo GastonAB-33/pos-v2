@@ -196,6 +196,24 @@ const roundAmount = (value: number): number => Number(value.toFixed(2));
 const normalizeKey = (value: string | null | undefined): string =>
   (value ?? "").trim().toLowerCase();
 
+const NON_CASH_REFERENCE_TYPES = new Set([
+  "transfer",
+  "card_debit",
+  "card_credit",
+  "mercado_pago",
+  "cheque",
+  "current_account",
+  "cash_general",
+]);
+
+const CASH_INCOME_REFERENCE_TYPES = new Set([
+  "cash",
+  "efectivo",
+  "manual_income",
+  "purchase_refund",
+  "purchase_payment_adjustment",
+]);
+
 const toTitleCaseFromCode = (value: string): string =>
   value
     .replace(/[_-]+/g, " ")
@@ -279,6 +297,12 @@ export const useCashModule = (tenantId: string | null, userId: string | null) =>
     void loadCashData();
   }, [loadCashData]);
 
+  useEffect(() => {
+    if (tenantId && selectedSessionId) {
+      void useCashStore.getState().ensureSessionDetails(tenantId, selectedSessionId);
+    }
+  }, [tenantId, selectedSessionId]);
+
   const currentSession = useMemo(() => {
     // 1. Si el usuario actual abrió una sesión abierta propia, usarla
     const userSession = userId
@@ -358,25 +382,15 @@ export const useCashModule = (tenantId: string | null, userId: string | null) =>
 
         if (movement.movement_type === "expense") {
           expenses += amount;
-          // Egresos del cajón son en efectivo a menos que sean explícitamente electrónicos
-          if (
-            refType !== "transfer" &&
-            refType !== "card_debit" &&
-            refType !== "card_credit" &&
-            refType !== "cheque"
-          ) {
+          // Egresos del cajón son en efectivo a menos que sean explícitamente electrónicos o externos
+          if (!NON_CASH_REFERENCE_TYPES.has(refType)) {
             cashExpenses += amount;
           }
         } else if (movement.movement_type === "income") {
           incomes += amount;
           manualIncomesTotal += amount;
-          // Ingreso manual al cajón
-          if (
-            refType === "cash" ||
-            refType === "efectivo" ||
-            refType === "manual_income" ||
-            !refType
-          ) {
+          // Ingreso al cajón físico (efectivo, ingreso manual, reintegro o ajuste de compra en caja diaria)
+          if (CASH_INCOME_REFERENCE_TYPES.has(refType) || !refType) {
             cashIncomes += amount;
           }
         } else if (movement.movement_type === "sale_payment") {
@@ -390,13 +404,13 @@ export const useCashModule = (tenantId: string | null, userId: string | null) =>
         } else if (movement.movement_type === "adjustment" && movement.amount < 0) {
           expenses += amount;
           negativeAdjustmentsTotal += amount;
-          if (refType !== "transfer" && refType !== "cheque") {
+          if (!NON_CASH_REFERENCE_TYPES.has(refType)) {
             cashExpenses += amount;
           }
         } else if (movement.movement_type === "adjustment" && movement.amount > 0) {
           incomes += amount;
           positiveAdjustmentsTotal += amount;
-          if (refType !== "transfer" && refType !== "cheque") {
+          if (!NON_CASH_REFERENCE_TYPES.has(refType)) {
             cashIncomes += amount;
           }
         } else {

@@ -3,12 +3,18 @@ import { ArrowLeftRight, AlertCircle, RefreshCw } from "lucide-react";
 import { ModalCloseButton } from "@/components/ui/ModalCloseButton";
 import { useTenant } from "@/features/tenant/hooks/useTenant";
 import { useAuthStore } from "@/features/auth/store/auth.store";
-import { useCashModule } from "@/modules/caja/hooks/useCashModule";
+import { useCashStore, defaultCashSettings } from "@/modules/caja/store/cash.store";
+import { auditService } from "@/services/audit.service";
+import { bankAccountMovementsService } from "@/services/bank-account-movements.service";
+import { bankAccountsService } from "@/services/bank-accounts.service";
+import { cashService } from "@/services/cash.service";
+import { normalizePaymentMethodCode, paymentMethodsService } from "@/services/payment-methods.service";
+import { settingsService } from "@/services/settings.service";
 import { CashMovementForm } from "@/modules/caja/components/CashMovementForm";
 import { usePermissions } from "@/features/auth/hooks/usePermissions";
 import { useToast } from "@/components/ui/useToast";
 import type { CashMovementValues } from "@/modules/caja/schemas/cash.schemas";
-import type { BankAccount, PaymentMethod } from "@/types/entities";
+import type { BankAccount, CashSession, CashSettings, PaymentMethod } from "@/types/entities";
 
 export interface ManualCashMovementModalProps {
   isOpen: boolean;
@@ -32,27 +38,72 @@ const ManualCashMovementModalDialog = ({
 }: ManualCashMovementModalProps) => {
   const { tenantId } = useTenant();
   const userId = useAuthStore((s) => s.user?.id) ?? null;
-  const {
-    currentSession,
-    paymentMethods: modulePaymentMethods,
-    bankAccounts: moduleBankAccounts,
-    isSubmitting,
-    isLoading,
-    registerIncome,
-    registerExpense,
-    feedback,
-  } = useCashModule(tenantId, userId);
-
   const { canWrite: checkPermission } = usePermissions();
   const toast = useToast();
 
   const [tab, setTab] = useState<"income" | "expense">(defaultMode);
+  const [currentSession, setCurrentSession] = useState<CashSession | null>(null);
+  const [modulePaymentMethods, setModulePaymentMethods] = useState<PaymentMethod[]>([]);
+  const [moduleBankAccounts, setModuleBankAccounts] = useState<BankAccount[]>([]);
+  const [cashSettings, setCashSettings] = useState<CashSettings>(defaultCashSettings);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
     if (isOpen) {
       setTab(defaultMode);
     }
   }, [isOpen, defaultMode]);
+
+  // Carga ultra-liviana (solo sesión abierta + medios de pago + bancos + config, o memoria del store si ya existe)
+  useEffect(() => {
+    if (!isOpen || !tenantId) return;
+    let active = true;
+
+    const cached = useCashStore.getState();
+    if (cached.loadedTenantId === tenantId && cached.sessions.length > 0) {
+      const userSession = userId
+        ? cached.sessions.find((s) => s.status === "open" && s.opened_by_user_id === userId)
+        : null;
+      const openSession = userSession ?? cached.sessions.find((s) => s.status === "open") ?? null;
+      setCurrentSession(openSession);
+      setModulePaymentMethods(cached.paymentMethods);
+      setModuleBankAccounts(cached.bankAccounts);
+      setCashSettings(cached.cashSettings);
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    Promise.all([
+      userId
+        ? cashService
+            .getOpenSessionByUser(tenantId, userId)
+            .then((s) => s ?? cashService.getOpenSession(tenantId))
+        : cashService.getOpenSession(tenantId),
+      propPaymentMethods
+        ? Promise.resolve(propPaymentMethods)
+        : paymentMethodsService.getAllByTenant(tenantId).catch(() => []),
+      propBankAccounts
+        ? Promise.resolve(propBankAccounts)
+        : bankAccountsService.getActiveByTenant(tenantId).catch(() => []),
+      settingsService.getByTenant(tenantId).catch(() => null),
+    ])
+      .then(([session, methods, banks, settings]) => {
+        if (!active) return;
+        setCurrentSession(session);
+        setModulePaymentMethods(methods);
+        setModuleBankAccounts(banks);
+        if (settings?.caja) setCashSettings(settings.caja);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, tenantId, userId, propPaymentMethods, propBankAccounts]);
 
   const paymentMethods = propPaymentMethods ?? modulePaymentMethods;
   const bankAccounts = propBankAccounts ?? moduleBankAccounts;
@@ -67,24 +118,184 @@ const ManualCashMovementModalDialog = ({
       toast.error("No posees permisos para registrar movimientos manuales de caja");
       return;
     }
-    if (tab === "income") {
-      const ok = await registerIncome(values);
-      if (ok) {
+    if (!tenantId || !currentSession || !userId) {
+      toast.error("No hay una caja abierta o usuario válido para registrar el movimiento");
+      return;
+    }
+    if (cashSettings.require_notes_on_manual_movements && !values.notes?.trim()) {
+      toast.error("La observación es obligatoria en movimientos manuales");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const isTransfer = values.paymentType === "transfer" || Boolean(values.bankAccountId);
+      const selectedBank =
+        isTransfer && values.bankAccountId
+          ? bankAccounts.find((b) => b.id === values.bankAccountId)
+          : null;
+
+      if (tab === "income") {
+        if (isTransfer && !selectedBank && bankAccounts.length > 0) {
+          toast.error("Seleccioná la cuenta bancaria de destino");
+          return;
+        }
+
+        let paymentMethod = values.paymentMethodId
+          ? paymentMethods.find((method) => method.id === values.paymentMethodId)
+          : null;
+        if (!paymentMethod) {
+          paymentMethod =
+            paymentMethods.find(
+              (m) => normalizePaymentMethodCode(m.code) === (isTransfer ? "transfer" : "cash")
+            ) || null;
+        }
+        const paymentMethodCode = isTransfer
+          ? "transfer"
+          : (paymentMethod ? paymentMethod.code.trim().toLowerCase() : "cash") || "manual_income";
+
+        let noteText = values.notes?.trim() || "";
+        if (isTransfer && selectedBank && !noteText) {
+          const bankDetails = `${selectedBank.bank_name}${selectedBank.alias ? ` (${selectedBank.alias})` : ""}${
+            values.voucherNumber?.trim() ? ` - Comp: ${values.voucherNumber.trim()}` : ""
+          }`;
+          noteText = `Ingreso por transferencia: ${bankDetails}`;
+        } else if (!noteText && paymentMethod) {
+          noteText = `Ingreso manual - ${paymentMethod.name}`;
+        }
+
+        const movement = await cashService.createMovement(tenantId, {
+          cash_session_id: currentSession.id,
+          movement_type: "income",
+          amount: values.amount,
+          currency_code: "ARS",
+          reference_type: paymentMethodCode,
+          reference_id: isTransfer ? selectedBank?.id || null : paymentMethod?.id || null,
+          notes: noteText || null,
+          created_by: userId,
+        });
+
+        if (isTransfer && selectedBank) {
+          await bankAccountMovementsService
+            .createMovement(tenantId, {
+              bank_account_id: selectedBank.id,
+              type: "income",
+              origin_type: "manual_income",
+              concept: values.notes?.trim() || `Ingreso manual a cuenta (${selectedBank.bank_name})`,
+              amount: values.amount,
+              reference_id: movement.id,
+              voucher_number: values.voucherNumber?.trim() || null,
+              notes: `Ingreso de caja turno #${currentSession.id.slice(-6)}`,
+              created_by: userId,
+            })
+            .catch((e) => console.error("Error al registrar ingreso en cuenta bancaria:", e));
+        }
+
+        await auditService.createSafe(tenantId, {
+          user_id: userId,
+          module: "caja",
+          action: "income",
+          entity_type: "cash_movement",
+          entity_id: movement.id,
+          description: isTransfer
+            ? `Ingreso manual por transferencia (${selectedBank?.bank_name || "Banco"})`
+            : `Ingreso manual de caja (${paymentMethod?.name || "Efectivo"})`,
+          metadata: {
+            cash_session_id: currentSession.id,
+            amount: values.amount,
+            payment_method_id: paymentMethod?.id || null,
+            payment_method_code: paymentMethodCode,
+            bank_account_id: selectedBank?.id || null,
+            voucher_number: values.voucherNumber?.trim() || null,
+            notes: values.notes?.trim() || null,
+          },
+        });
+
         toast.success("Ingreso registrado en caja diaria");
-        onSuccess?.();
-        onClose();
-      } else if (feedback?.message) {
-        toast.error(feedback.message);
-      }
-    } else {
-      const ok = await registerExpense(values);
-      if (ok) {
+      } else {
+        const isExpenseTransfer = values.paymentType === "transfer";
+        const expenseBank =
+          isExpenseTransfer && values.bankAccountId
+            ? bankAccounts.find((b) => b.id === values.bankAccountId)
+            : null;
+        if (isExpenseTransfer && !expenseBank) {
+          toast.error("Seleccioná la cuenta bancaria de débito");
+          return;
+        }
+
+        const referenceType = isExpenseTransfer ? "transfer" : "cash";
+        const referenceId = isExpenseTransfer ? expenseBank!.id : null;
+        let noteText = values.notes?.trim() || "";
+        if (isExpenseTransfer && expenseBank && !noteText) {
+          const bankDetails = `${expenseBank.bank_name}${expenseBank.alias ? ` (${expenseBank.alias})` : ""}${
+            values.voucherNumber?.trim() ? ` - Comp: ${values.voucherNumber.trim()}` : ""
+          }`;
+          noteText = `Egreso por transferencia: ${bankDetails}`;
+        }
+
+        const movement = await cashService.createMovement(tenantId, {
+          cash_session_id: currentSession.id,
+          movement_type: "expense",
+          amount: values.amount,
+          currency_code: "ARS",
+          reference_type: referenceType,
+          reference_id: referenceId,
+          notes: noteText || null,
+          created_by: userId,
+        });
+
+        if (isExpenseTransfer && expenseBank) {
+          await bankAccountMovementsService
+            .createMovement(tenantId, {
+              bank_account_id: expenseBank.id,
+              type: "expense",
+              origin_type: "manual_expense",
+              concept: values.notes?.trim() || `Egreso manual desde caja (${expenseBank.bank_name})`,
+              amount: values.amount,
+              reference_id: movement.id,
+              voucher_number: values.voucherNumber?.trim() || null,
+              notes: `Egreso de caja turno #${currentSession.id.slice(-6)}`,
+              created_by: userId,
+            })
+            .catch((e) => console.error("Error al registrar egreso en cuenta bancaria:", e));
+        }
+
+        await auditService.createSafe(tenantId, {
+          user_id: userId,
+          module: "caja",
+          action: "expense",
+          entity_type: "cash_movement",
+          entity_id: movement.id,
+          description: isExpenseTransfer
+            ? `Egreso manual por transferencia (${expenseBank?.bank_name})`
+            : "Egreso manual de caja (Efectivo)",
+          metadata: {
+            cash_session_id: currentSession.id,
+            amount: values.amount,
+            payment_type: referenceType,
+            bank_account_id: referenceId,
+            bank_name: expenseBank?.bank_name ?? null,
+            voucher_number: values.voucherNumber?.trim() || null,
+            notes: values.notes?.trim() || null,
+          },
+        });
+
         toast.success("Egreso registrado en caja diaria");
-        onSuccess?.();
-        onClose();
-      } else if (feedback?.message) {
-        toast.error(feedback.message);
       }
+
+      if (useCashStore.getState().loadedTenantId === tenantId) {
+        void useCashStore.getState().loadCashData(tenantId, true);
+      }
+      onSuccess?.();
+      onClose();
+    } catch {
+      toast.error(
+        tab === "income"
+          ? "No se pudo registrar el ingreso en caja diaria"
+          : "No se pudo registrar el egreso en caja diaria"
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 

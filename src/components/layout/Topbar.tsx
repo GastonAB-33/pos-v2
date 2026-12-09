@@ -7,6 +7,7 @@ import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { env } from "@/config/env";
 import { routePaths } from "@/config/routes";
 import { useAuthStore } from "@/features/auth/store/auth.store";
+import { usePermissions } from "@/features/auth/hooks/usePermissions";
 import { publicChangelogEntries } from "@/features/changelog/public-changelog";
 import { useOffline } from "@/features/offline/hooks/useOffline";
 import { usePwa } from "@/features/pwa/hooks/usePwa";
@@ -14,16 +15,19 @@ import { SupportReportModal } from "@/features/support/components/SupportReportM
 import { QuickStartGuideModal } from "@/components/layout/QuickStartGuideModal";
 import { PriceUpdateAlertsModal } from "@/components/layout/PriceUpdateAlertsModal";
 import { useTenant } from "@/features/tenant/hooks/useTenant";
+import { ProductFormModal } from "@/modules/productos/components/ProductFormModal";
 import { QuickPriceGlobalModal } from "@/modules/productos/components/QuickPriceGlobalModal";
+import type { ProductFormModalValues, ProductViewModel } from "@/modules/productos/types/product.types";
 import { authService } from "@/services/auth.service";
 import { useProductsStore } from "@/features/products/store/products.store";
+import { productsService } from "@/services/products.service";
 import {
   PRICE_ALERTS_UPDATED_EVENT,
   priceUpdateAlertsService,
 } from "@/services/price-update-alerts.service";
 import { usersService } from "@/services/users.service";
 import { useUiStore } from "@/store/ui.store";
-import type { PriceUpdateAlert, UserRecord } from "@/types/entities";
+import type { PriceUpdateAlert, Product, UserRecord } from "@/types/entities";
 import { storageKeys } from "@/utils/local-storage";
 import { cn } from "@/utils/cn";
 import { isStockTrackingEnabled } from "@/utils/stock-tracking";
@@ -216,6 +220,144 @@ export const Topbar = () => {
   const [isPriceAlertsModalOpen, setIsPriceAlertsModalOpen] = useState(false);
   const [pendingPriceAlerts, setPendingPriceAlerts] = useState<PriceUpdateAlert[]>([]);
   const [isUpdatingPriceAlerts, setIsUpdatingPriceAlerts] = useState(false);
+  const { canWrite } = usePermissions();
+  const canEditProducts = canWrite("productos");
+  const allBarcodes = useProductsStore((state) => state.allBarcodes);
+  const [editingAlertProduct, setEditingAlertProduct] = useState<{
+    alertId: string;
+    entity: Product;
+    productVm: ProductViewModel;
+  } | null>(null);
+  const [isSavingAlertProduct, setIsSavingAlertProduct] = useState(false);
+
+  const categoryOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          catalogProducts
+            .map((p) => p.category?.trim())
+            .filter((c): c is string => Boolean(c))
+        )
+      ).sort((a, b) => a.localeCompare(b, "es-AR")),
+    [catalogProducts]
+  );
+
+  const subcategoryOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          catalogProducts
+            .map((p) => p.subcategory?.trim())
+            .filter((c): c is string => Boolean(c))
+        )
+      ).sort((a, b) => a.localeCompare(b, "es-AR")),
+    [catalogProducts]
+  );
+
+  const handleOpenEditProductFromAlert = async (alert: PriceUpdateAlert) => {
+    if (!tenantId || !canEditProducts) return;
+    let entity = catalogProducts.find((p) => p.id === alert.product_id) ?? null;
+    if (!entity) {
+      entity = await productsService.getById(tenantId, alert.product_id).catch(() => null);
+    }
+    if (!entity) {
+      toast.error("No se encontró el producto en el catálogo.");
+      return;
+    }
+    const productBarcodes = allBarcodes.filter((b) => b.product_id === entity.id);
+    const primaryBarcode =
+      productBarcodes.find((b) => b.is_primary)?.barcode ??
+      productBarcodes[0]?.barcode ??
+      alert.barcode ??
+      "";
+    const productVm: ProductViewModel = {
+      entity,
+      barcode: primaryBarcode,
+      imagenUrl: entity.image_url ?? "",
+      nombre: entity.name,
+      codigoProducto: entity.code ?? "",
+      codigoBarras: primaryBarcode,
+      saleMode: entity.sale_mode === "weight" ? "weight" : "unit",
+      categoria: entity.category ?? "",
+      subcategoria: entity.subcategory ?? "",
+      proveedor: entity.supplier ?? "",
+      precioCosto: Number(entity.cost_price ?? 0),
+      porcentajeGanancia: Number(entity.profit_percent ?? 0),
+      precioSinIva: Number(entity.price_without_vat ?? 0),
+      porcentajeIva: Number(entity.vat_percent ?? 0),
+      precioFinal: Number(entity.price ?? 0),
+      stock: Number(entity.stock_current ?? 0),
+      favorito: Boolean(entity.is_favorite),
+      activo: entity.is_active !== false,
+      trackStock: isStockTrackingEnabled(entity.description),
+      publicadoWeb: entity.is_published_web !== false,
+      destacadoWeb: Boolean(entity.is_featured_web),
+    };
+    setEditingAlertProduct({ alertId: alert.id, entity, productVm });
+  };
+
+  const handleSaveEditedProductFromAlert = async (values: ProductFormModalValues) => {
+    if (!tenantId || !editingAlertProduct) return;
+    const { entity, alertId } = editingAlertProduct;
+    setIsSavingAlertProduct(true);
+    try {
+      let nextImageUrl = entity.image_url ?? null;
+      if (values.imagenFile) {
+        nextImageUrl = await productsService.uploadProductImage(tenantId, entity.id, values.imagenFile);
+      } else if (values.imagenEliminada) {
+        nextImageUrl = null;
+      }
+
+      const updated = await productsService.update(tenantId, entity.id, {
+        name: values.nombre.trim(),
+        code: values.codigoProducto?.trim() || entity.code,
+        category: values.categoria?.trim() || null,
+        subcategory: values.subcategoria?.trim() || null,
+        image_url: nextImageUrl,
+        sale_mode: values.saleMode,
+        cost_price: values.precioCosto,
+        cost: values.precioCosto,
+        profit_percent: values.porcentajeGanancia,
+        price_without_vat: values.precioSinIva,
+        vat_percent: values.porcentajeIva,
+        price: values.precioFinal,
+        stock_current: values.stock,
+        stock: values.stock,
+        is_active: values.estadoActivo,
+        is_favorite: Boolean(values.favorito),
+        is_published_web: values.publicadoWeb,
+        is_featured_web: values.destacadoWeb,
+      } as Partial<Product>);
+
+      if (values.codigoBarras !== undefined) {
+        await productsService.setPrimaryBarcode(tenantId, entity.id, values.codigoBarras ?? "");
+      }
+
+      if (updated) {
+        useProductsStore.getState().upsertProduct(updated);
+      }
+
+      setPendingPriceAlerts((prev) =>
+        prev.map((a) =>
+          a.id === alertId
+            ? {
+                ...a,
+                product_name: values.nombre.trim(),
+                barcode: values.codigoBarras?.trim() || a.barcode || null,
+                image_url: nextImageUrl,
+                new_price: Number(values.precioFinal) || a.new_price,
+              }
+            : a
+        )
+      );
+      toast.success("Producto actualizado");
+      setEditingAlertProduct(null);
+    } catch {
+      toast.error("No se pudo actualizar el producto");
+    } finally {
+      setIsSavingAlertProduct(false);
+    }
+  };
 
   const loadPriceAlerts = useCallback(async () => {
     if (!tenantId) {
@@ -1348,6 +1490,8 @@ export const Topbar = () => {
         open={isPriceAlertsModalOpen}
         alerts={pendingPriceAlerts}
         isSubmitting={isUpdatingPriceAlerts}
+        canEditProduct={canEditProducts}
+        onEditProduct={(alert) => void handleOpenEditProductFromAlert(alert)}
         onClose={() => setIsPriceAlertsModalOpen(false)}
         onAcknowledgeOne={async (alertId) => {
           if (!tenantId) return;
@@ -1384,6 +1528,19 @@ export const Topbar = () => {
           }
         }}
       />
+
+      {editingAlertProduct && (
+        <ProductFormModal
+          open={Boolean(editingAlertProduct)}
+          mode="edit"
+          product={editingAlertProduct.productVm}
+          disabled={isSavingAlertProduct}
+          categoryOptions={categoryOptions}
+          subcategoryOptions={subcategoryOptions}
+          onClose={() => setEditingAlertProduct(null)}
+          onSubmit={handleSaveEditedProductFromAlert}
+        />
+      )}
     </header>
   );
 };

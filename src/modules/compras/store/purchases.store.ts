@@ -147,7 +147,7 @@ export const usePurchasesStore = create<PurchasesStoreState>()((set, get) => ({
         productsPromise,
         barcodesPromise,
         suppliersService.getAllByTenant(tenantId),
-        purchasesService.getRecentByTenant(tenantId, 100),
+        purchasesService.getRecentByTenant(tenantId, 35),
         bankAccountsService.getActiveByTenant(tenantId),
         userId != null
           ? cashService.getOpenSessionByUser(tenantId, userId).then((s) => s ?? cashService.getOpenSession(tenantId))

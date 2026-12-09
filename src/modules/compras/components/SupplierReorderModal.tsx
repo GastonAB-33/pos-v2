@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BookmarkCheck, Check, Copy, Loader2, PackageCheck, Search, ShoppingBag } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, BookmarkCheck, Check, ChevronDown, Copy, Loader2, PackageCheck, Search, ShoppingBag, Truck, X } from "lucide-react";
 import { ModalCloseButton } from "@/components/ui/ModalCloseButton";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { purchasesService, type SupplierReorderHistoryItem } from "@/services/purchases.service";
@@ -52,6 +52,10 @@ export const SupplierReorderModal = ({
   useBodyScrollLock(open);
 
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>("");
+  const [supplierQuery, setSupplierQuery] = useState<string>("");
+  const [isSupplierDropdownOpen, setIsSupplierDropdownOpen] = useState<boolean>(false);
+  const [highlightedSupplierIdx, setHighlightedSupplierIdx] = useState<number>(0);
+  const supplierDropdownRef = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState<string>("");
   const [onlyMissing, setOnlyMissing] = useState<boolean>(true);
   const [isLoadingItems, setIsLoadingItems] = useState<boolean>(false);
@@ -63,30 +67,74 @@ export const SupplierReorderModal = ({
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
   const [copiedMsg, setCopiedMsg] = useState<boolean>(false);
 
+  const selectedSupplier = useMemo(
+    () => suppliers.find((s) => s.id === selectedSupplierId) ?? null,
+    [suppliers, selectedSupplierId]
+  );
+
+  const sortedSuppliers = useMemo(
+    () => [...suppliers].sort((a, b) => a.name.localeCompare(b.name, "es-AR")),
+    [suppliers]
+  );
+
+  const filteredSuppliers = useMemo(() => {
+    const q = supplierQuery.trim().toLowerCase();
+    // Si coincide exactamente con el proveedor ya seleccionado, mostrar toda la lista para permitir cambiar fácilmente
+    if (!q || (selectedSupplier && q === selectedSupplier.name.trim().toLowerCase())) {
+      return sortedSuppliers;
+    }
+    return sortedSuppliers.filter((s) => {
+      const name = s.name.toLowerCase();
+      const taxId = (s.tax_id ?? "").toLowerCase();
+      const phone = (s.phone ?? "").toLowerCase();
+      return name.includes(q) || taxId.includes(q) || phone.includes(q);
+    });
+  }, [sortedSuppliers, supplierQuery, selectedSupplier]);
+
   useEffect(() => {
     if (!open) return;
-    setSelectedSupplierId(initialSupplierId || "");
+    const initialId = initialSupplierId || "";
+    const initialSup = suppliers.find((s) => s.id === initialId) ?? null;
+    setSelectedSupplierId(initialId);
+    setSupplierQuery(initialSup?.name ?? "");
+    setIsSupplierDropdownOpen(false);
+    setHighlightedSupplierIdx(0);
     setSearch("");
     setOnlyMissing(true);
     setCopiedMsg(false);
-  }, [open, initialSupplierId]);
+  }, [open, initialSupplierId, suppliers]);
+
+  useEffect(() => {
+    if (!isSupplierDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        supplierDropdownRef.current &&
+        !supplierDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsSupplierDropdownOpen(false);
+        setSupplierQuery(selectedSupplier?.name ?? "");
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [isSupplierDropdownOpen, selectedSupplier]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        if (isSupplierDropdownOpen) {
+          setIsSupplierDropdownOpen(false);
+          setSupplierQuery(selectedSupplier?.name ?? "");
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  const selectedSupplier = useMemo(
-    () => suppliers.find((s) => s.id === selectedSupplierId) ?? null,
-    [suppliers, selectedSupplierId]
-  );
+  }, [open, onClose, isSupplierDropdownOpen, selectedSupplier]);
 
   // Consultar vía RPC liviana (1 fila por producto) con fallback a las últimas 50 compras del proveedor
   useEffect(() => {
@@ -333,24 +381,151 @@ export const SupplierReorderModal = ({
         {/* Controles minimalistas */}
         <div className="border-b border-slate-200 bg-slate-50/70 px-4 sm:px-5 py-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-800/40">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <select
-              value={selectedSupplierId}
-              onChange={(e) => setSelectedSupplierId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900/90 dark:text-white"
-            >
-              {suppliers.length === 0 ? (
-                <option value="">Sin proveedores cargados</option>
-              ) : (
-                <>
-                  <option value="">Seleccioná un proveedor...</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </>
+            <div ref={supplierDropdownRef} className="relative">
+              <Truck
+                size={15}
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={supplierQuery}
+                onFocus={() => {
+                  setIsSupplierDropdownOpen(true);
+                  setHighlightedSupplierIdx(0);
+                }}
+                onChange={(e) => {
+                  setSupplierQuery(e.target.value);
+                  setIsSupplierDropdownOpen(true);
+                  setHighlightedSupplierIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (!isSupplierDropdownOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                    setIsSupplierDropdownOpen(true);
+                    return;
+                  }
+                  if (!isSupplierDropdownOpen || filteredSuppliers.length === 0) return;
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setHighlightedSupplierIdx((prev) =>
+                      prev + 1 >= filteredSuppliers.length ? 0 : prev + 1
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHighlightedSupplierIdx((prev) =>
+                      prev - 1 < 0 ? filteredSuppliers.length - 1 : prev - 1
+                    );
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const picked = filteredSuppliers[highlightedSupplierIdx];
+                    if (picked) {
+                      setSelectedSupplierId(picked.id);
+                      setSupplierQuery(picked.name);
+                      setIsSupplierDropdownOpen(false);
+                    }
+                  }
+                }}
+                placeholder={
+                  suppliers.length === 0
+                    ? "Sin proveedores cargados"
+                    : "Buscar o seleccionar proveedor..."
+                }
+                disabled={suppliers.length === 0}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-lpignore="true"
+                className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-16 py-2 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900/90 dark:text-white dark:placeholder:text-slate-500"
+              />
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {(selectedSupplierId || supplierQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSupplierId("");
+                      setSupplierQuery("");
+                      setIsSupplierDropdownOpen(true);
+                      setHighlightedSupplierIdx(0);
+                    }}
+                    title="Limpiar proveedor"
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSupplierDropdownOpen((prev) => !prev);
+                    setHighlightedSupplierIdx(0);
+                  }}
+                  disabled={suppliers.length === 0}
+                  title="Ver todos los proveedores"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer disabled:opacity-40"
+                >
+                  <ChevronDown
+                    size={15}
+                    className={`transition-transform ${isSupplierDropdownOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+              </div>
+
+              {isSupplierDropdownOpen && suppliers.length > 0 && (
+                <div className="absolute left-0 right-0 top-full z-30 mt-1.5 max-h-64 overflow-y-auto rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center justify-between">
+                    <span>Proveedores ({filteredSuppliers.length})</span>
+                    {supplierQuery.trim() &&
+                      selectedSupplier &&
+                      supplierQuery.trim().toLowerCase() === selectedSupplier.name.trim().toLowerCase() && (
+                        <span className="normal-case font-medium text-blue-600 dark:text-blue-400">
+                          Mostrando todos
+                        </span>
+                      )}
+                  </div>
+                  {filteredSuppliers.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No se encontraron proveedores para "{supplierQuery}".
+                    </div>
+                  ) : (
+                    filteredSuppliers.map((s, idx) => {
+                      const isSelected = s.id === selectedSupplierId;
+                      const isHighlighted = idx === highlightedSupplierIdx;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onMouseEnter={() => setHighlightedSupplierIdx(idx)}
+                          onClick={() => {
+                            setSelectedSupplierId(s.id);
+                            setSupplierQuery(s.name);
+                            setIsSupplierDropdownOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition cursor-pointer ${
+                            isHighlighted
+                              ? "bg-blue-50 text-blue-900 dark:bg-blue-950/60 dark:text-blue-100"
+                              : "text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/70"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate">{s.name}</p>
+                            {(s.tax_id || s.phone) && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {[s.tax_id ? `CUIT: ${s.tax_id}` : null, s.phone]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            )}
+                          </div>
+                          {isSelected && (
+                            <Check size={14} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               )}
-            </select>
+            </div>
 
             <div className="relative">
               <Search

@@ -4,6 +4,7 @@ import {
   CheckCheck,
   FileText,
   Package,
+  Pencil,
   Tag,
   TrendingDown,
   TrendingUp,
@@ -17,6 +18,8 @@ interface PriceUpdateAlertsModalProps {
   open: boolean;
   alerts: PriceUpdateAlert[];
   isSubmitting?: boolean;
+  canEditProduct?: boolean;
+  onEditProduct?: (alert: PriceUpdateAlert) => void;
   onClose: () => void;
   onAcknowledgeOne: (alertId: string) => Promise<void>;
   onAcknowledgeAll: () => Promise<void>;
@@ -39,6 +42,8 @@ export const PriceUpdateAlertsModal = ({
   open,
   alerts,
   isSubmitting = false,
+  canEditProduct = false,
+  onEditProduct,
   onClose,
   onAcknowledgeOne,
   onAcknowledgeAll,
@@ -65,7 +70,7 @@ export const PriceUpdateAlertsModal = ({
       <tr>
         <td style="font-weight:700;">${escapeHtml(alert.product_name)}</td>
         <td style="font-family:monospace;color:#475569;">${escapeHtml(alert.barcode || "-")}</td>
-        <td style="text-align:right;font-family:monospace;color:#64748b;text-decoration:line-through;">${currency.format(alert.previous_price)}</td>
+        <td style="text-align:right;font-family:monospace;color:#64748b;${alert.previous_price > 0 ? "text-decoration:line-through;" : ""}">${alert.previous_price > 0 ? currency.format(alert.previous_price) : "Nuevo"}</td>
         <td style="text-align:right;font-family:monospace;font-weight:800;font-size:13px;color:#0f172a;">${currency.format(alert.new_price)}</td>
         <td style="text-align:center;">☐ Listo</td>
       </tr>
@@ -149,26 +154,21 @@ export const PriceUpdateAlertsModal = ({
     >
       <div className="w-full max-w-3xl rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 overflow-hidden flex flex-col max-h-[88vh]">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400 dark:border-amber-800/70">
-              <Tag size={20} />
+        <div className="flex items-center justify-between gap-2.5 border-b border-slate-200/80 px-4 sm:px-5 py-3 dark:border-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400 dark:border-amber-800/70">
+              <Tag size={18} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2
-                  id="price-alerts-modal-title"
-                  className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100"
-                >
-                  Precios Actualizados (Etiquetas)
-                </h2>
-                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-black text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
-                  {alerts.length}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Confirmá cuando hayas actualizado el precio en la etiqueta o góndola de cada producto.
-              </p>
+            <div className="flex items-center gap-2 min-w-0">
+              <h2
+                id="price-alerts-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate"
+              >
+                Precios Actualizados
+              </h2>
+              <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-black text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                {alerts.length}
+              </span>
             </div>
           </div>
 
@@ -177,7 +177,7 @@ export const PriceUpdateAlertsModal = ({
               <button
                 type="button"
                 onClick={handlePrintPdf}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
                 title="Imprimir listado de precios nuevos (PDF)"
               >
                 <FileText size={14} className="text-rose-500" />
@@ -189,7 +189,7 @@ export const PriceUpdateAlertsModal = ({
         </div>
 
         {/* Lista */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 space-y-2.5">
           {alerts.length === 0 ? (
             <div className="py-12 text-center space-y-2">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400 mx-auto">
@@ -214,9 +214,9 @@ export const PriceUpdateAlertsModal = ({
               return (
                 <article
                   key={alert.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-800/40"
+                  className="w-full min-w-0 overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-800/40"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 overflow-hidden">
                     {/* Foto chiquita del producto (estilo módulo Productos) */}
                     {safeImg ? (
                       <img
@@ -231,13 +231,13 @@ export const PriceUpdateAlertsModal = ({
                       </div>
                     )}
 
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    <div className="min-w-0 flex-1 overflow-hidden">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate max-w-full">
                           {alert.product_name}
                         </h3>
                         <span
-                          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.2 text-[10px] font-bold border ${
+                          className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.2 text-[10px] font-bold border ${
                             alert.source_type === "purchase"
                               ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800"
                               : "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
@@ -247,13 +247,13 @@ export const PriceUpdateAlertsModal = ({
                         </span>
                       </div>
 
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0">
                         {alert.barcode && (
-                          <span className="font-mono text-[11px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.2 rounded">
+                          <span className="font-mono text-[11px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.2 rounded max-w-full truncate">
                             {alert.barcode}
                           </span>
                         )}
-                        <span className="text-[11px]">
+                        <span className="text-[11px] shrink-0">
                           {new Date(alert.created_at).toLocaleString("es-AR", {
                             day: "2-digit",
                             month: "2-digit",
@@ -266,16 +266,22 @@ export const PriceUpdateAlertsModal = ({
                     </div>
                   </div>
 
-                  {/* Precios + Botón Okey */}
-                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
+                  {/* Precios + Botones */}
+                  <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-2.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
                     <div className="text-left sm:text-right">
                       <div className="flex items-center gap-1.5 text-xs">
-                        {alert.previous_price > 0 && (
-                          <span className="font-mono text-slate-400 line-through">
-                            {currency.format(alert.previous_price)}
+                        {alert.previous_price > 0 ? (
+                          <>
+                            <span className="font-mono text-slate-400 line-through">
+                              {currency.format(alert.previous_price)}
+                            </span>
+                            <span className="text-slate-400">→</span>
+                          </>
+                        ) : (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                            Nuevo
                           </span>
                         )}
-                        <span className="text-slate-400">→</span>
                         <strong className="font-mono text-sm font-black text-slate-900 dark:text-slate-100">
                           {currency.format(alert.new_price)}
                         </strong>
@@ -294,23 +300,38 @@ export const PriceUpdateAlertsModal = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isSubmitting || isAcking}
-                      onClick={async () => {
-                        setAcknowledgingId(alert.id);
-                        try {
-                          await onAcknowledgeOne(alert.id);
-                        } finally {
-                          setAcknowledgingId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-2xs transition cursor-pointer active:scale-95 disabled:opacity-50"
-                      title="Confirmar que ya cambiaste el precio de este producto"
-                    >
-                      <Check size={14} />
-                      <span>{isAcking ? "..." : "Ya actualicé"}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canEditProduct && onEditProduct && (
+                        <button
+                          type="button"
+                          disabled={isSubmitting || isAcking}
+                          onClick={() => onEditProduct(alert)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white transition cursor-pointer disabled:opacity-50"
+                          title="Editar producto o cargar foto"
+                          aria-label={`Editar ${alert.product_name}`}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isSubmitting || isAcking}
+                        onClick={async () => {
+                          setAcknowledgingId(alert.id);
+                          try {
+                            await onAcknowledgeOne(alert.id);
+                          } finally {
+                            setAcknowledgingId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 sm:py-2 text-xs font-bold text-white shadow-2xs transition cursor-pointer active:scale-95 disabled:opacity-50"
+                        title="Confirmar que ya cambiaste el precio de este producto"
+                      >
+                        <Check size={14} />
+                        <span>{isAcking ? "..." : "Ya actualicé"}</span>
+                      </button>
+                    </div>
                   </div>
                 </article>
               );
