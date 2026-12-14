@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { priceListsService } from "@/services/price-lists.service";
 import { productsService } from "@/services/products.service";
 import type { PriceList, Product, ProductBarcode } from "@/types/entities";
@@ -12,24 +12,101 @@ const normalizeBarcode = (value: string | null | undefined): string =>
 const sortByName = (rows: Product[]): Product[] =>
   [...rows].sort((a, b) => a.name.localeCompare(b.name));
 
-const safeLocalStorage = {
-  getItem: (name: string): string | null => {
+const CATALOG_IDB_NAME = "pos-v2-catalog-cache";
+const CATALOG_IDB_STORE = "catalog";
+
+const openCatalogDb = (): Promise<IDBDatabase | null> => {
+  if (typeof window === "undefined" || !("indexedDB" in window)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
     try {
-      return localStorage.getItem(name);
+      const request = window.indexedDB.open(CATALOG_IDB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(CATALOG_IDB_STORE)) {
+          db.createObjectStore(CATALOG_IDB_STORE);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+};
+
+const indexedDbCatalogStorage: StateStorage = {
+  getItem: async (name: string): Promise<string | null> => {
+    const db = await openCatalogDb();
+    if (db) {
+      const fromIdb = await new Promise<string | null>((resolve) => {
+        try {
+          const tx = db.transaction(CATALOG_IDB_STORE, "readonly");
+          const req = tx.objectStore(CATALOG_IDB_STORE).get(name);
+          req.onsuccess = () => resolve(typeof req.result === "string" ? req.result : null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+      if (fromIdb !== null) return fromIdb;
+    }
+
+    // Migración única desde localStorage si existía caché previa (y limpieza para liberar cuota de 5MB)
+    try {
+      const legacy = window.localStorage.getItem(name);
+      if (legacy && db) {
+        await indexedDbCatalogStorage.setItem(name, legacy);
+        window.localStorage.removeItem(name);
+      }
+      return legacy;
     } catch {
       return null;
     }
   },
-  setItem: (name: string, value: string): void => {
+  setItem: async (name: string, value: string): Promise<void> => {
+    const db = await openCatalogDb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(CATALOG_IDB_STORE, "readwrite");
+          tx.objectStore(CATALOG_IDB_STORE).put(value, name);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+      try {
+        window.localStorage.removeItem(name);
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
-      localStorage.setItem(name, value);
+      window.localStorage.setItem(name, value);
     } catch (err) {
       console.warn("No se pudo persistir el catálogo en localStorage", err);
     }
   },
-  removeItem: (name: string): void => {
+  removeItem: async (name: string): Promise<void> => {
+    const db = await openCatalogDb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(CATALOG_IDB_STORE, "readwrite");
+          tx.objectStore(CATALOG_IDB_STORE).delete(name);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
     try {
-      localStorage.removeItem(name);
+      window.localStorage.removeItem(name);
     } catch {
       // ignore
     }
@@ -235,7 +312,7 @@ export const useProductsStore = create<ProductsCatalogState>()(
     }),
     {
       name: storageKeys.productsCatalog,
-      storage: createJSONStorage(() => safeLocalStorage),
+      storage: createJSONStorage(() => indexedDbCatalogStorage),
       partialize: (state) => ({
         products: state.products,
         allBarcodes: state.allBarcodes,
