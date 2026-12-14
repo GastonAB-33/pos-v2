@@ -524,13 +524,13 @@ export class TenantCrudService<TEntity extends TenantScopedEntity> {
           return filterAndSortMock(this.getMockRows());
         }
         if (i === attempts.length - 1) {
-          console.warn("[TenantCrudService] Agotados los reintentos de consulta paginada, usando fallback local:", error);
-          return filterAndSortMock(this.getMockRows());
+          console.warn("[TenantCrudService] Agotados los reintentos de consulta paginada:", error);
+          throw error;
         }
       }
     }
 
-    return filterAndSortMock(this.getMockRows());
+    throw new Error(`[TenantCrudService] No se pudo completar la consulta paginada en ${this.tableName}`);
   }
 
   async getById(tenantId: string, id: string): Promise<TEntity | null> {

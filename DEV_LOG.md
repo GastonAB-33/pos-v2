@@ -18,6 +18,15 @@ Este documento es la **fuente única de verdad y memoria compartida** entre dife
 
 ## 📋 Registro Histórico de Cambios
 
+### [2026-12-14] - Blindaje de Configuración, Caché IndexedDB de Catálogo y Resiliencia Offline
+* **Zona:** `src/services/settings.service.ts`, `src/features/products/store/products.store.ts`, `src/modules/pos/hooks/usePosSale.ts`, `src/services/base/tenant-crud.service.ts`
+* **Objetivo:** Evitar pérdida/reinicio de configuración y desincronización o pérdida de productos/precios ante cortes abruptos de internet o energía eléctrica.
+* **Cambios:**
+  * `settings.service.ts`: respaldo completo en `localStorage` (`pos-v2-settings-backup-${tenantId}`), lectura sin sobrescritura de fábrica ante errores de red y bloqueo de `updateByTenant` si falla la lectura desde el servidor.
+  * `products.store.ts`: migración de la caché del catálogo de `localStorage` (límite 5 MB) a IndexedDB (`pos-v2-catalog-cache`) para soportar catálogos grandes sin `QuotaExceededError`.
+  * `usePosSale.ts`: protección de `savePosSnapshot` para no sobrescribir el snapshot offline bueno con catálogo vacío o settings por defecto cuando falla la red, y lectura prioritaria de `settingsService.getCachedBackup(tenantId)` en `applyOfflineSnapshot` para conservar `allow_negative_stock` y la configuración online al operar offline.
+  * `tenant-crud.service.ts`: `queryPaginated` ahora propaga el error de red tras agotar reintentos en lugar de caer silenciosamente a `mockDb`.
+
 ### [2026-12-08] - Edición Rápida de Productos y Responsive Móvil en Precios Actualizados
 * **Zona:** `src/components/layout/PriceUpdateAlertsModal.tsx`, `src/components/layout/Topbar.tsx`
 * **Objetivo:** Permitir editar datos o foto de un producto directamente desde el modal de **Precios Actualizados**, quitar el mensaje informativo del encabezado para ganar espacio y eliminar el scroll lateral en móviles.

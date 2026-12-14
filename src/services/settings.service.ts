@@ -237,6 +237,27 @@ const saveTiendaStorageBackup = (tenantId: string, tienda?: Partial<StoreSetting
   }
 };
 
+const getFullSettingsBackup = (tenantId: string): TenantSettings | null => {
+  if (typeof window === "undefined" || !tenantId) return null;
+  try {
+    const raw = window.localStorage.getItem(`pos-v2-settings-backup-${tenantId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TenantSettings;
+    return parsed && parsed.tenant_id === tenantId ? normalizeTenantSettings(parsed) : null;
+  } catch {
+    return null;
+  }
+};
+
+const saveFullSettingsBackup = (tenantId: string, settings: TenantSettings): void => {
+  if (typeof window === "undefined" || !tenantId) return;
+  try {
+    window.localStorage.setItem(`pos-v2-settings-backup-${tenantId}`, JSON.stringify(settings));
+  } catch {
+    // Ignorar excepciones de cuota de almacenamiento
+  }
+};
+
 const createDefaultSettingsInput = (): CreateEntityInput<TenantSettings> => ({
   negocio: createDefaultBusinessSettings(),
   pos: createDefaultPosSettings(),
@@ -591,12 +612,28 @@ const readOrCreateTenantSettings = async (tenantId: string): Promise<TenantSetti
   try {
     const allRows = await crud.getAllByTenant(tenantId);
     const existing = allRows[0] ?? null;
-    if (existing) return normalizeTenantSettings(existing);
+    if (existing) {
+      const normalized = normalizeTenantSettings(existing);
+      saveFullSettingsBackup(tenantId, normalized);
+      return normalized;
+    }
+
+    // Si estamos sin conexión, no crear una fila por defecto en remoto; usar backup local si existe
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      const backup = getFullSettingsBackup(tenantId);
+      if (backup) return backup;
+    }
 
     const created = await upsertTenantSettings(tenantId, createDefaultSettingsInput());
-    return normalizeTenantSettings(created);
+    const normalizedCreated = normalizeTenantSettings(created);
+    saveFullSettingsBackup(tenantId, normalizedCreated);
+    return normalizedCreated;
   } catch (error) {
-    console.warn("Error leyendo/creando tenant_settings:", error);
+    console.warn("Error leyendo/creando tenant_settings, usando respaldo local:", error);
+    const backup = getFullSettingsBackup(tenantId);
+    if (backup) {
+      return backup;
+    }
     const timestamp = nowIso();
     return normalizeTenantSettings({
       id: `settings-${tenantId}`,
@@ -609,6 +646,10 @@ const readOrCreateTenantSettings = async (tenantId: string): Promise<TenantSetti
 };
 
 export const settingsService = {
+  getCachedBackup: (tenantId: string): TenantSettings | null => {
+    return getFullSettingsBackup(tenantId);
+  },
+
   getByTenant: async (tenantId: string): Promise<TenantSettings> => {
     return readOrCreateTenantSettings(tenantId);
   },
@@ -617,10 +658,22 @@ export const settingsService = {
     tenantId: string,
     patch: TenantSettingsUpdateInput
   ): Promise<TenantSettings> => {
-    const current = await readOrCreateTenantSettings(tenantId);
+    // Leer directamente desde el servidor (sin fallback a defaults) para jamás pisar
+    // la configuración real con valores de fábrica si hubo un corte de internet.
+    const allRows = await crud.getAllByTenant(tenantId);
+    const existing = allRows[0] ?? null;
+    const current = existing
+      ? normalizeTenantSettings(existing)
+      : getFullSettingsBackup(tenantId) ??
+        normalizeTenantSettings(
+          await upsertTenantSettings(tenantId, createDefaultSettingsInput())
+        );
+
     const merged = mergeSettingsPayload(current, patch);
     const upserted = await upsertTenantSettings(tenantId, merged, current.id);
-    return normalizeTenantSettings(upserted);
+    const normalized = normalizeTenantSettings(upserted);
+    saveFullSettingsBackup(tenantId, normalized);
+    return normalized;
   },
 
   updateSection: async <TSection extends TenantSettingsSectionKey>(

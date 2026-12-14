@@ -649,6 +649,14 @@ export const usePosSale = (tenantId: string | null) => {
   }, []);
 
   const applyOfflineSnapshot = useCallback((snapshot: NonNullable<ReturnType<typeof offlineService.getPosSnapshot>>) => {
+    const cachedSettings = tenantId ? settingsService.getCachedBackup(tenantId) : null;
+    const allowNegativeStock = cachedSettings
+      ? Boolean(
+          cachedSettings.stock?.allow_negative_stock ??
+            cachedSettings.pos?.allow_negative_stock
+        )
+      : Boolean(snapshot.pos_settings?.allow_negative_stock);
+
     setProducts(snapshot.products);
     setProductBarcodes(snapshot.product_barcodes);
     setPrimaryBarcodes(
@@ -664,13 +672,20 @@ export const usePosSale = (tenantId: string | null) => {
     setInstallmentPlans(snapshot.installment_plans);
     setPriceLists(snapshot.price_lists);
     setPromotions(snapshot.promotions);
-    setPosSettings(snapshot.pos_settings);
-    setScaleSettings(snapshot.scale_settings);
+    setPosSettings({
+      ...(cachedSettings?.pos ?? snapshot.pos_settings ?? defaultPosSettings),
+      allow_negative_stock: allowNegativeStock,
+    });
+    setScaleSettings(cachedSettings?.codigos_balanza ?? snapshot.scale_settings);
     setMercadoPagoSettings(snapshot.mercado_pago_settings);
     setArcaSettings(snapshot.arca_settings);
-    setRequireOpenSessionForSale(snapshot.require_open_session_for_sale);
-    setDefaultInvoiceDocumentType(snapshot.default_invoice_document_type);
-  }, []);
+    setRequireOpenSessionForSale(
+      cachedSettings?.caja?.require_open_session_for_sale ?? snapshot.require_open_session_for_sale
+    );
+    setDefaultInvoiceDocumentType(
+      cachedSettings?.facturacion?.default_document_type ?? snapshot.default_invoice_document_type
+    );
+  }, [tenantId]);
 
   const loadPosData = useCallback(
     async (force = false) => {
@@ -848,20 +863,25 @@ export const usePosSale = (tenantId: string | null) => {
           tenantSettingsResult.status === "rejected";
 
         const activeCustomers = allCustomers.filter((customer) => customer.is_active);
-        const allowNegativeStock = Boolean(
-          tenantSettings?.stock?.allow_negative_stock ?? tenantSettings?.pos?.allow_negative_stock
-        );
+        const allowNegativeStock = tenantSettings
+          ? Boolean(
+              tenantSettings.stock?.allow_negative_stock ?? tenantSettings.pos?.allow_negative_stock
+            )
+          : Boolean(existingSnapshot?.pos_settings?.allow_negative_stock);
         const resolvedPosSettings: PosSettings = {
-          ...(tenantSettings?.pos ?? defaultPosSettings),
+          ...(tenantSettings?.pos ?? existingSnapshot?.pos_settings ?? defaultPosSettings),
           allow_negative_stock: allowNegativeStock,
         };
         const resolvedMercadoPagoSettings = {
           ...defaultMercadoPagoSettings,
-          ...(tenantSettings?.sistema?.mercado_pago ?? {}),
+          ...(tenantSettings?.sistema?.mercado_pago ??
+            existingSnapshot?.mercado_pago_settings ??
+            {}),
         };
         const cleanArcaCuit = (
           tenantSettings?.facturacion?.arca?.cuit_emisor ||
           tenantSettings?.facturacion?.issuer_cuit ||
+          existingSnapshot?.arca_settings?.cuit_emisor ||
           ""
         ).replace(/\D/g, "");
         const localCrt =
@@ -875,11 +895,15 @@ export const usePosSale = (tenantId: string | null) => {
 
         const resolvedArcaSettings = {
           ...defaultArcaSettings,
-          ...(tenantSettings?.facturacion?.arca ?? {}),
+          ...(tenantSettings?.facturacion?.arca ?? existingSnapshot?.arca_settings ?? {}),
           certificate_crt:
-            tenantSettings?.facturacion?.arca?.certificate_crt || localCrt,
+            tenantSettings?.facturacion?.arca?.certificate_crt ||
+            existingSnapshot?.arca_settings?.certificate_crt ||
+            localCrt,
           certificate_key:
-            tenantSettings?.facturacion?.arca?.certificate_key || localKey,
+            tenantSettings?.facturacion?.arca?.certificate_key ||
+            existingSnapshot?.arca_settings?.certificate_key ||
+            localKey,
         };
 
         const activeProducts = allProducts.filter((product) => product.is_active !== false);
@@ -943,11 +967,23 @@ export const usePosSale = (tenantId: string | null) => {
       setPriceLists([...allPriceLists].sort((a, b) => a.name.localeCompare(b.name)));
       setPromotions(allActivePromotions);
       setPosSettings(resolvedPosSettings);
-      setScaleSettings(tenantSettings?.codigos_balanza ?? defaultBarcodeScaleSettings);
+      setScaleSettings(
+        tenantSettings?.codigos_balanza ??
+          existingSnapshot?.scale_settings ??
+          defaultBarcodeScaleSettings
+      );
       setMercadoPagoSettings(resolvedMercadoPagoSettings);
       setArcaSettings(resolvedArcaSettings);
-      setRequireOpenSessionForSale(tenantSettings?.caja?.require_open_session_for_sale ?? false);
-      setDefaultInvoiceDocumentType(tenantSettings?.facturacion?.default_document_type ?? "B");
+      setRequireOpenSessionForSale(
+        tenantSettings?.caja?.require_open_session_for_sale ??
+          existingSnapshot?.require_open_session_for_sale ??
+          false
+      );
+      setDefaultInvoiceDocumentType(
+        tenantSettings?.facturacion?.default_document_type ??
+          existingSnapshot?.default_invoice_document_type ??
+          "B"
+      );
       setPaymentMethodInvoiceRules(tenantSettings?.facturacion?.payment_method_rules ?? null);
       setSelectedCustomerId((current) =>
         current && activeCustomers.some((customer) => customer.id === current)
@@ -955,27 +991,42 @@ export const usePosSale = (tenantId: string | null) => {
           : ""
       );
 
-      offlineService.savePosSnapshot({
-        tenant_id: tenantId,
-        saved_at: new Date().toISOString(),
-        products: activeProducts,
-        product_barcodes: allProductBarcodes,
-        customers: activeCustomers,
-        payment_methods: [...allActivePaymentMethods].sort((a, b) => paymentMethodPriority(a) - paymentMethodPriority(b)),
-        bank_accounts: [...allActiveBankAccounts].sort((a, b) => a.bank_name.localeCompare(b.bank_name)),
-        origin_banks: [...allActiveOriginBanks].sort((a, b) => a.name.localeCompare(b.name)),
-        installment_plans: [...allActiveInstallmentPlans].sort((a, b) => a.installments - b.installments || a.name.localeCompare(b.name)),
-        price_lists: [...allPriceLists].sort((a, b) => a.name.localeCompare(b.name)),
-        promotions: allActivePromotions,
-        pos_settings: resolvedPosSettings,
-        scale_settings: tenantSettings?.codigos_balanza ?? defaultBarcodeScaleSettings,
-        // Los cobros online se bloquean sin conexion; no persistimos credenciales en el dispositivo.
-        mercado_pago_settings: { ...resolvedMercadoPagoSettings, access_token: "" },
-        arca_settings: resolvedArcaSettings,
-        require_open_session_for_sale: tenantSettings?.caja?.require_open_session_for_sale ?? false,
-        default_invoice_document_type: tenantSettings?.facturacion?.default_document_type ?? "B",
-        open_cash_session: offlineService.getCachedCashSession(tenantId) ?? offlineService.getPosSnapshot(tenantId)?.open_cash_session ?? null,
-      });
+      // Proteger el snapshot local: jamás pisarlo con catálogo vacío ni si falló la carga de productos/settings
+      const isCatalogDegraded =
+        (shouldFetchCatalog && allProductsResult.status === "rejected") ||
+        (activeProducts.length === 0 && Boolean(existingSnapshot?.products?.length));
+      if (!isCatalogDegraded) {
+        offlineService.savePosSnapshot({
+          tenant_id: tenantId,
+          saved_at: new Date().toISOString(),
+          products: activeProducts,
+          product_barcodes: allProductBarcodes,
+          customers: activeCustomers,
+          payment_methods: [...allActivePaymentMethods].sort((a, b) => paymentMethodPriority(a) - paymentMethodPriority(b)),
+          bank_accounts: [...allActiveBankAccounts].sort((a, b) => a.bank_name.localeCompare(b.bank_name)),
+          origin_banks: [...allActiveOriginBanks].sort((a, b) => a.name.localeCompare(b.name)),
+          installment_plans: [...allActiveInstallmentPlans].sort((a, b) => a.installments - b.installments || a.name.localeCompare(b.name)),
+          price_lists: [...allPriceLists].sort((a, b) => a.name.localeCompare(b.name)),
+          promotions: allActivePromotions,
+          pos_settings: resolvedPosSettings,
+          scale_settings:
+            tenantSettings?.codigos_balanza ??
+            existingSnapshot?.scale_settings ??
+            defaultBarcodeScaleSettings,
+          // Los cobros online se bloquean sin conexion; no persistimos credenciales en el dispositivo.
+          mercado_pago_settings: { ...resolvedMercadoPagoSettings, access_token: "" },
+          arca_settings: resolvedArcaSettings,
+          require_open_session_for_sale:
+            tenantSettings?.caja?.require_open_session_for_sale ??
+            existingSnapshot?.require_open_session_for_sale ??
+            false,
+          default_invoice_document_type:
+            tenantSettings?.facturacion?.default_document_type ??
+            existingSnapshot?.default_invoice_document_type ??
+            "B",
+          open_cash_session: offlineService.getCachedCashSession(tenantId) ?? offlineService.getPosSnapshot(tenantId)?.open_cash_session ?? null,
+        });
+      }
 
       if (hasPartialErrors) {
         setFeedback({
